@@ -5,6 +5,9 @@ import ProductsGallery, { Product } from '@/components/ProductsGallery';
 import ClothesPageNavBar from './ClothesPageNavBar';
 import LoadingScreen from '@/components/LoadingScreen/LoadingScreen';
 import { API_URL } from '@/shared/config/env';
+import { useAppSelector } from '@/store/hooks';
+import { selectBranchId, selectBranchStatus } from '@/store/branchSlice';
+import { withBranch } from '@/shared/api/branchQuery';
 import {
   extractProductsFromCategory,
   CategoryResponse,
@@ -20,8 +23,10 @@ interface Subcategory {
 
 export default function ClothesGallery() {
   const searchParams = useSearchParams();
+  const branchId = useAppSelector(selectBranchId);
+  const branchStatus = useAppSelector(selectBranchStatus);
   const [categoryData, setCategoryData] = useState<CategoryResponse | null>(
-    null
+    null,
   );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -55,12 +60,18 @@ export default function ClothesGallery() {
       return;
     }
 
+    // Discounts apply per branch and channel: asking before the branch
+    // resolves would show a price this customer may not get.
+    if (branchStatus === 'idle' || branchStatus === 'loading') return;
+
     const fetchCategoryData = async () => {
       try {
         setLoading(true);
         setError(null);
 
-        const response = await fetch(`${API_URL}web-page/categories/${categoryId}`);
+        const response = await fetch(
+          withBranch(`${API_URL}web-page/categories/${categoryId}`, branchId),
+        );
 
         if (!response.ok) {
           throw new Error(`Error ${response.status}: ${response.statusText}`);
@@ -77,7 +88,7 @@ export default function ClothesGallery() {
     };
 
     fetchCategoryData();
-  }, [categoryId]);
+  }, [categoryId, branchId, branchStatus]);
 
   // Transform API data to get all products
   const allProducts = useMemo(() => {
@@ -109,11 +120,11 @@ export default function ClothesGallery() {
       products = allProducts;
     } else {
       const subcat = categoryData?.subcategories?.find(
-        (s) => s.id === selectedSubcategoryId
+        (s) => s.id === selectedSubcategoryId,
       );
       if (!subcat) return [];
       products = subcat.products.filter(
-        (product) => product.enabled && product.productColors.length > 0
+        (product) => product.enabled && product.productColors.length > 0,
       );
     }
 

@@ -38,7 +38,7 @@ passwords, no deshabilita a nadie ni cambia de sucursal a un empleado**
   armar el carrito del POS).
 - **Ingresos de stock** (`addstock`, alta de variantes) → **ADMIN +
   SUPERVISOR**, y siempre a la **bodega principal**. El MANAGER ya no carga
-  stock: le llega por envíos desde la bodega.
+  stock: le llega por reposiciones desde la bodega.
 - **Bajas** (`subtractstock`) → **solo ADMIN + SUPERVISOR** (desde el 26/10 el MANAGER ya no; el CASHIER nunca).
   **Ajuste positivo** (sobrante de conteo en una tienda) → ADMIN + SUPERVISOR.
 - **Traspasos depósito ↔ piso** (`/stock-transfers`) → todos.
@@ -80,9 +80,10 @@ en todo lo de stock, ventas, caja y traslados. Solo usan los endpoints SIAT
 (`GET /facturacion/facturacion` sí las acepta).
 
 Para las acciones de venta por `:id` (confirmar, cancelar, editar una orden,
-cerrar caja, facturar), el backend además **valida que ese recurso pertenezca
-a la sucursal del usuario** — si un cajero intenta operar sobre una orden de
-otra sucursal, recibe `404`.
+facturar), el backend además **valida que ese recurso pertenezca a la
+sucursal del usuario** — si un cajero intenta operar sobre una orden de otra
+sucursal, recibe `404`. La caja es **por usuario**: cerrar o contar una caja
+que no es la propia también da `404`.
 
 ## Matriz completa
 
@@ -92,22 +93,33 @@ A = ADMIN, S = SUPERVISOR, M = MANAGER, C = CASHIER.
 
 | Endpoint | Roles | Nota |
 |---|---|---|
-| `POST /orders/in-store` | M, C | crear venta en tienda (acepta `branchTransferId?` para retirar un pedido) |
-| `POST /orders/confirm/:id` | M, C | confirmar pago CASH/CARD manual |
-| `POST /orders/cancel/:id` | M, C | anular venta |
-| `POST /orders/cancel-for-edit/:id` | M, C | paso 1 de editar una venta |
-| `PATCH /orders/:id` | M, C | paso 2 de editar (nuevos items) |
+| `POST /orders/in-store` | M, C | crear venta en tienda (acepta `branchTransferId?` para retirar un pedido; `payment_type` opcional) |
+| `PUT /orders/:id/payment` | M, C | **nuevo**: elegir/cambiar la forma de pago de una venta `pending` de su sucursal (pagos mixtos + gift card) — ver [19](19-payment-step-and-sale-edits.md) |
+| `POST /orders/confirm/:id` | M, C | confirmar una venta con efectivo/datáfono (sin parte QR) |
+| `POST /orders/cancel/:id` | M, C | anular venta (sobre una réplica `pending` = deshacer la edición) |
+| `POST /orders/:id/edit-reprice` | M, C | vista previa de la edición (precio conservado); ventas de su sucursal `sent`, `paid` o `cancelled_for_edit` |
+| `PATCH /orders/:id` | M, C | editar: acepta la venta `sent`/`paid` directo (o `cancelled_for_edit`); crea la réplica |
+| `POST /orders/:id/cancel-edit` | M, C | **nuevo**: deshacer una edición sin cobrar (`id` = la venta editada o su réplica) |
+| `POST /orders/cancel-for-edit/:id` | M, C | **opcional** (compatibilidad): ya no hace falta antes del `PATCH` |
 | `PUT /orders/change-status/:id` | M, C | cambiar estado PAID → SENT (envío online) |
+| `GET /orders/pending-count` | A, S, M, C | badge de ventas online por despachar (+ `orderIds`) — M/C su sucursal, A/S `?branchId` o todas |
 | `GET /orders` | A, S, M, C | lista |
 | `GET /orders/:id` | A, S, M, C | detalle — A/S ven cualquiera, M/C solo la suya |
 | `GET /orders/export/exel` | A, S, M | reporte Excel |
-| `POST /orders/reprice` | público | sin `@Auth`, a propósito (checkout guest) |
+| `POST /orders/reprice` | público | sin `@Auth`, a propósito (checkout guest). No sirve para la vista previa de una edición: ver `edit-reprice` |
 | `POST /orders/:orderId/facturar` | A, S, M, C | facturación manual (y refacturar ANULADA/RECHAZADA). M/C solo ventas de su sucursal; A/S cualquiera, sin `?branchId=` (factura desde la sucursal de la venta) |
 | `POST /orders/:orderId/facturar-contingencia` | A, S, M, C | ídem, modo contingencia SIAT |
-| `POST /dailyCash/open` | M, C | abrir caja |
-| `POST /dailyCash/:id/close` | M, C | cerrar caja |
-| `GET /dailyCash/current` | A, S, M, C | caja abierta actual |
-| `GET /dailyCash` | A, S, M | historial |
+| `POST /dailyCash/open` | M, C | abrir **su** caja (una por usuario) |
+| `POST /dailyCash/:id/close` | M, C | cerrar **su** caja (el encargado no cierra ajenas) |
+| `POST /dailyCash/:id/count` | M, C | conteo de su caja cerrada automáticamente a la medianoche |
+| `GET /dailyCash/current` | M, C | su caja abierta (ADMIN/SUPERVISOR ya no: usan `GET /dailyCash?status=open`) |
+| `GET /dailyCash/pending-count` | M, C | su caja que espera conteo, o null |
+| `GET /dailyCash/mine` | M, C | historial de **sus** cajas (el usuario sale de la sesión) |
+| `POST /dailyCash/:id/expenses` | M, C | gasto o retiro de efectivo de **su** caja (abierta, o cerrada sola sin conteo) |
+| `DELETE /dailyCash/:id/expenses/:expenseId` | M, C | anular un gasto/retiro de **su** caja (mismas condiciones) |
+| `GET /dailyCash/:id/expenses` | A, S, M, C | gastos/retiros de una caja: CASHIER las suyas, MANAGER las de su sucursal, A/S cualquiera |
+| `GET /dailyCash` | A, S, M | historial (`?status=`, `?userId=`) |
+| `GET /dailyCash/export/exel` | A, S | Excel de cajas + gastos/retiros (`?branchId=` o todas, `status`, `userId`, `startDate`, `endDate`) |
 
 ### Inventario (`/variants`, `/stock-transfers`)
 
@@ -130,7 +142,7 @@ A = ADMIN, S = SUPERVISOR, M = MANAGER, C = CASHIER.
 | `POST /variants/positive-adjustment` | A, S | sobrante de conteo en una tienda (nota obligatoria) |
 | `GET /variants/dashboard/bestsellers` | A, S, M | |
 | `GET /variants/dashboard/lowStock` 🏭 | A, S, M | |
-| `GET /variants/export/exel` 🏭, `/export/stock-critico` 🏭, `/export/transactions/exel` 🏭 | A, S, M | Excel |
+| `GET /variants/export/exel` (todas las tiendas sin la bodega, sin `branchId`), `/export/stock-critico` 🏭, `/export/transactions/exel` 🏭 | A, S, M | Excel |
 | `GET /variants/export/total-sales/exel` | A, S, M | Excel |
 | `POST /stock-transfers` | A, S, M, C | mover stock depósito ↔ piso dentro de una tienda |
 | `GET /stock-transfers` | A, S, M, C | historial de traspasos |
@@ -141,30 +153,30 @@ A = ADMIN, S = SUPERVISOR, M = MANAGER, C = CASHIER.
 |---|---|---|
 | `GET /central-warehouse` | A, S | `{ id, name }` de la bodega |
 | `PATCH /central-warehouse` | A, S | renombrar |
-| `POST /branch-transfers/central-dispatch` | A, S | envío bodega → tienda |
-| `POST /branch-transfers/replenishments` | M, C | pedir variantes a la bodega (reposición; agrega a la abierta de la tienda) |
-| `DELETE /branch-transfers/replenishments/:id/items/:itemId` | M, C | quitar una variante de la reposición pendiente de su tienda |
-| `POST /branch-transfers/replenishments/:id/dispatch` | A, S | atender (elegir cantidades) o rechazar (todo en 0) una reposición |
+| `POST /branch-transfers/replenishments` | A, S | reposición bodega → tienda (también `replenishments/import` y su plantilla) |
+| `POST /branch-transfers/replenishment-requests` | M, C | aviso de reposición: avisar a la bodega qué variantes faltan (agrega al aviso abierto de la tienda) |
+| `DELETE /branch-transfers/replenishment-requests/:id/items/:itemId` | M, C | quitar una variante del aviso pendiente de su tienda |
+| `POST /branch-transfers/replenishment-requests/:id/attend` | A, S | atender (elegir cantidades) o rechazar (todo en 0) un aviso de reposición |
 | `POST /branch-transfers/returns` | M, C | devolver stock de mi tienda a la bodega (depósito o piso, nace en camino — ver [16](16-central-returns.md)) |
 | `POST /branch-transfers/returns/:id/receive` | A, S | la central recibe una devolución (entra al depósito de la bodega) |
-| `POST /branch-transfers/requests` | M, C | pedido de mi tienda a otra (con o sin cobro) |
+| `POST /branch-transfers/requests` | M, C | pedido de mi tienda a otra: para un cliente (cobrado) o pedido para la tienda (sin cobro ni cliente) |
 | `POST /branch-transfers/requests/quote` | M, C | cotizar un pedido cobrado (no guarda nada) |
 | `POST /branch-transfers/requests/:id/refund` | M, C | devolver al cliente lo pendiente del anticipo (caja abierta) |
 | `POST /payments/generate-qr/request/:id` | M, C | QR del anticipo de un pedido de mi tienda |
 | `POST /branch-transfers/dispatch/:id` | M, C | la tienda origen despacha un pedido |
 | `POST /branch-transfers/receive/:id` | M, C | la tienda destino recibe (las devoluciones a la bodega, no: `returns/:id/receive`) |
-| `POST /branch-transfers/cancel/:id` | A, S, M, C | M/C: solo pedidos de su tienda antes del despacho, su reposición pendiente o su devolución en camino |
+| `POST /branch-transfers/cancel/:id` | A, S, M, C | M/C: solo pedidos de su tienda antes del despacho, su aviso de reposición pendiente o su devolución en camino |
 | `POST /branch-transfers/mark-lost/:id` | A, S | no llegó nada |
 | `POST /branch-transfers/review/:id` | A, S | resolver faltantes |
-| `POST /branch-transfers/pickup/:id` | M, C | retiro manual / "no retirado" |
+| `POST /branch-transfers/pickup/:id` | M, C | marcar "no retirado" un pedido para un cliente (nota obligatoria; no hay retiro manual) |
 | `GET /branch-transfers` | A, S, M, C | M/C ven solo los de su tienda |
 | `GET /branch-transfers/:id` | A, S, M, C | M/C solo si su tienda es origen o destino |
 | `GET /branch-transfers/pending-count` | A, S, M, C | badges |
-| `GET /branch-transfers/pickup-stats` | A, S | estadística de retiro |
+| `GET /branch-transfers/pickup-stats` | A, S | estadística de retiro (solo pedidos para un cliente) |
 
 Detalle en [11-central-warehouse-and-branch-transfers.md](11-central-warehouse-and-branch-transfers.md),
 para el cobro [13-prepaid-branch-requests.md](13-prepaid-branch-requests.md) y,
-para reposiciones, [15-replenishments-and-transfer-stages.md](15-replenishments-and-transfer-stages.md).
+para avisos de reposición, [15-replenishments-and-transfer-stages.md](15-replenishments-and-transfer-stages.md).
 Cada traslado trae `allowedActions`: las acciones que **ese usuario** puede
 hacer ahora (ya filtradas por rol y sucursal).
 
@@ -172,8 +184,24 @@ hacer ahora (ya filtradas por rol y sucursal).
 
 | Endpoint | Roles | Notas |
 |---|---|---|
-| `GET /settings` | A, S, M, C | plazos de los pedidos entre sucursales |
-| `PATCH /settings` | A, S | editarlos (aplican a los pedidos que se reciban desde ahora) |
+| `GET /settings` | A, S, M, C | plazo de reserva de los pedidos para un cliente, días para editar una venta (`saleEditDays`) y configuración de gift cards |
+| `PATCH /settings` | A, S | editarlo (el plazo de reserva aplica a los pedidos que se reciban desde ahora; `saleEditDays` a todas las ventas, ver [19](19-payment-step-and-sale-edits.md) §6.0; gift cards: ver [18](18-gift-cards.md) §1) |
+
+### Gift cards (`/gift-cards`)
+
+| Endpoint | Roles | Nota |
+|---|---|---|
+| `POST /gift-cards` | M, C | vender en tienda (caja abierta) |
+| `POST /payments/generate-qr/gift-card/:id` | M, C | QR de una vendida en su sucursal |
+| `POST /gift-cards/lookup` | A, S, M, C | buscar por código (cualquier sucursal) |
+| `GET /gift-cards` | A, S, M, C | M/C solo su sucursal; A/S `?branchId=` o todas |
+| `GET /gift-cards/:id` | A, S, M, C | M/C solo su sucursal (otra → `404`) |
+| `POST /gift-cards/:id/cancel` | M, C | descartar una sin pagar de su sucursal |
+| `POST /gift-cards/:id/void` | M, C | anular y devolver en efectivo (cualquier tienda, con el código) |
+| `POST /gift-cards/:id/facturar(-contingencia)` | A, S, M, C | reintentar la factura de emisión; M/C solo su sucursal |
+
+Usarla para pagar va en `PUT /orders/:id/payment` (M, C). Detalle en
+[18-gift-cards.md](18-gift-cards.md).
 
 ### Billing / facturación
 
@@ -240,8 +268,13 @@ Los endpoints directos contra el SIN (no `/orders/:id/facturar`). Ver
 `web-page/*` (products, categories, subcategories, discounts, sizes,
 outfits, places, branches, customers* — este último es `@Auth()` customer),
 `searchs`, `cart`, `auth/*`, `payments/qr/*`, `payments/card/*`,
-`advertisements` (GET), `shipments` (GET), `orders/reprice`, `shipping/rates`.
+`advertisements` (GET), `shipments` (GET), `orders/reprice`, `shipping/rates`,
+`web-page/gift-cards/config`.
 
 ### Solo customer autenticado (`@Auth()`)
 
-`addresses/*`, `web-page/customers/*`, `web-page/orders/online`.
+`addresses/*`, `web-page/customers/*`, `web-page/orders/online`,
+`web-page/gift-cards` (comprar, listar, detalle, `:id/cancel`),
+`POST /payments/generate-qr/web-gift-card/:id`,
+`POST /payments/card/gift-card/checkout-params` (token de cliente o de
+invitado; a diferencia del checkout de órdenes, **no** son públicos).

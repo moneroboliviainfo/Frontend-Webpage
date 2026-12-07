@@ -16,6 +16,9 @@ import {
 } from '@/utils/categoryProducts';
 import { Product } from '@/components/ProductsGallery';
 import { API_URL } from '@/shared/config/env';
+import { useAppSelector } from '@/store/hooks';
+import { selectBranchId, selectBranchStatus } from '@/store/branchSlice';
+import { withBranch } from '@/shared/api/branchQuery';
 
 type ProductDetails = {
   multimedia: Array<{ image: string; label: string }>;
@@ -51,6 +54,8 @@ const ProductPageDesktop: React.FC<Props> = ({
   productDetails,
   initialColorCode,
 }) => {
+  const branchId = useAppSelector(selectBranchId);
+  const branchStatus = useAppSelector(selectBranchStatus);
   // Find initial color index based on colorCode prop
   const getInitialColorIndex = () => {
     if (initialColorCode && productDetails.colorsWithSizes.length > 0) {
@@ -101,6 +106,9 @@ const ProductPageDesktop: React.FC<Props> = ({
   // Fetch accessories based on product gender
   useEffect(() => {
     if (!productDetails.gender || accessoriesFetchedRef.current) return;
+    // Discounts apply per branch and channel: asking before the branch
+    // resolves would show a price this customer may not get.
+    if (branchStatus === 'idle' || branchStatus === 'loading') return;
 
     const fetchAccessories = async () => {
       try {
@@ -111,7 +119,7 @@ const ProductPageDesktop: React.FC<Props> = ({
             : ACCESSORIES_CATEGORY_IDS.women;
 
         const response = await fetch(
-          `${API_URL}web-page/categories/${categoryId}`,
+          withBranch(`${API_URL}web-page/categories/${categoryId}`, branchId),
         );
         if (!response.ok) return;
 
@@ -124,7 +132,7 @@ const ProductPageDesktop: React.FC<Props> = ({
     };
 
     fetchAccessories();
-  }, [productDetails.gender]);
+  }, [productDetails.gender, branchId, branchStatus]);
 
   // Scroll to the correct image when initial color code is provided
   useEffect(() => {

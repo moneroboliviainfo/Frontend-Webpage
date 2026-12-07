@@ -15,8 +15,17 @@ export interface UserAddress {
 
 export interface ClientOrder {
   id: number;
+  /**
+   * The number the customer knows the order by.
+   *
+   * When staff edit a sale the backend replaces the record, and `orders[]`
+   * shows only the live version — whose own `id` is one the customer has
+   * never seen. `inherited_id` carries the original number across those
+   * edits, so every screen shows `inherited_id ?? id`, never the raw `id`.
+   */
+  inherited_id?: number | null;
   type: string;
-  status: 'expired' | 'pending' | 'paid' | 'sent';
+  status: 'expired' | 'pending' | 'paid' | 'sent' | 'cancelled';
   payment_type: string;
   enabled: boolean;
   shipment_price: number;
@@ -58,7 +67,7 @@ export const getClient = createAsyncThunk(
     });
     if (!response.ok) throw new Error('Failed to fetch client');
     return response.json() as Promise<Client>;
-  }
+  },
 );
 
 export const updateClient = createAsyncThunk(
@@ -79,7 +88,7 @@ export const updateClient = createAsyncThunk(
     });
     if (!response.ok) throw new Error('Failed to update client');
     return response.json() as Promise<Client>;
-  }
+  },
 );
 
 export const createClient = createAsyncThunk(
@@ -96,7 +105,7 @@ export const createClient = createAsyncThunk(
       localStorage.setItem(CLIENT_TOKEN_KEY, data.token);
     }
     return data.client as Client;
-  }
+  },
 );
 
 const initialState: ClientState = {
@@ -118,6 +127,20 @@ const clientSlice = createSlice({
     setClient(state, action: PayloadAction<Client>) {
       state.client = action.payload;
       state.status = 'succeeded';
+    },
+    /**
+     * Replaces one order in the cached profile.
+     *
+     * Cancelling answers with the updated order and then that order is gone:
+     * it stops coming back in `orders[]` and its detail 404s, so there is
+     * nothing to re-fetch. Writing the response straight into the store is
+     * what keeps the account view honest until the next `customers/me`.
+     */
+    updateClientOrder(state, action: PayloadAction<ClientOrder>) {
+      if (!state.client?.orders) return;
+      state.client.orders = state.client.orders.map((order) =>
+        order.id === action.payload.id ? action.payload : order,
+      );
     },
   },
   extraReducers: (builder) => {
@@ -141,7 +164,7 @@ const clientSlice = createSlice({
         (state, action: PayloadAction<Client>) => {
           state.status = 'succeeded';
           state.client = action.payload;
-        }
+        },
       )
       .addCase(updateClient.rejected, (state, action) => {
         state.status = 'failed';
@@ -155,7 +178,7 @@ const clientSlice = createSlice({
         (state, action: PayloadAction<Client>) => {
           state.status = 'succeeded';
           state.client = action.payload;
-        }
+        },
       )
       .addCase(createClient.rejected, (state, action) => {
         state.status = 'failed';
@@ -164,7 +187,7 @@ const clientSlice = createSlice({
   },
 });
 
-export const { logout, setClient } = clientSlice.actions;
+export const { logout, setClient, updateClientOrder } = clientSlice.actions;
 export default clientSlice.reducer;
 
 // Selector to get the client from state

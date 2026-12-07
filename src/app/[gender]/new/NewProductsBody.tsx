@@ -1,6 +1,9 @@
 'use client';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { API_URL } from '@/shared/config/env';
+import { useAppSelector } from '@/store/hooks';
+import { selectBranchId, selectBranchStatus } from '@/store/branchSlice';
+import { withBranch } from '@/shared/api/branchQuery';
 import { DAYS_TO_CONSIDER_NEW } from '@/constants/clothes';
 import ProductsGallery, { Product } from '@/components/ProductsGallery';
 import NewProductsNavBar from './NewProductsNavBar';
@@ -24,6 +27,9 @@ interface NewProductsResponse {
 }
 
 export default function NewProductsBody({ gender }: NewProductsBodyProps) {
+  const branchId = useAppSelector(selectBranchId);
+
+  const branchStatus = useAppSelector(selectBranchStatus);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -104,7 +110,10 @@ export default function NewProductsBody({ gender }: NewProductsBodyProps) {
         setError(null);
 
         const response = await fetch(
-          `${API_URL}web-page/products?days=${DAYS_TO_CONSIDER_NEW}&page=${page}`,
+          withBranch(
+            `${API_URL}web-page/products?days=${DAYS_TO_CONSIDER_NEW}&page=${page}`,
+            branchId,
+          ),
         );
 
         if (!response.ok) {
@@ -149,17 +158,21 @@ export default function NewProductsBody({ gender }: NewProductsBodyProps) {
         pagesFetchingRef.current.delete(page);
       }
     },
-    [gender],
+    [gender, branchId],
   );
 
   // Initial load
   useEffect(() => {
+    // Discounts apply per branch and channel, so asking before the branch
+    // resolves would advertise a price this customer may not get.
+    if (branchStatus === 'idle' || branchStatus === 'loading') return;
+
     setProducts([]);
     setCurrentPage(1);
     setHasNextPage(true);
     setIsLoadingPage(null);
     fetchProducts(1, false);
-  }, [gender]); // Remove fetchProducts dependency
+  }, [gender, branchId, branchStatus, fetchProducts]); // Remove fetchProducts dependency
 
   // Infinite scroll handler
   useEffect(() => {

@@ -1,0 +1,884 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import NavBar from '@/components/nav/NavBar';
+import GoogleLoginButton from '@/components/GoogleLoginButton';
+import GiftCardQRModal from '@/components/GiftCardQRModal';
+import GiftCardCardPaymentModal from '@/components/GiftCardCardPaymentModal';
+import { useAppDispatch, useAppSelector } from '@/store/hooks';
+import { selectClient } from '@/store/clientSlice';
+import {
+  selectBranchStatus,
+  selectCanSellOnline,
+  selectSelectedBranch,
+} from '@/store/branchSlice';
+import {
+  isGuestEmail,
+  isSessionExpired,
+  requestGuestToken,
+} from '@/shared/auth/guestSession';
+import { completeLoginWithToken } from '@/services/sessionService';
+import { AuthStorage } from '@/shared/storage/authStorage';
+import { formatBs } from '@/shared/lib/formatCurrency';
+import { buildCybersourceBilling } from '@/utils/cybersourcePayment';
+import {
+  getGiftCardConfig,
+  buyGiftCard,
+  generateGiftCardQR,
+  cancelGiftCard,
+  type GiftCardConfig,
+  type GiftCard,
+} from '@/services/giftCardService';
+import { BOLIVIA_STATE_CODES } from '@/constants/cybersource';
+
+const DEPARTAMENTOS = Object.keys(BOLIVIA_STATE_CODES).filter(
+  (d) => d !== 'El Beni', // duplicate of "Beni" in the state-code table
+);
+
+type PaymentMethod = 'qr' | 'card_online';
+
+interface FormState {
+  amount: string;
+  paymentMethod: PaymentMethod;
+  ci: string;
+  name: string;
+  email: string;
+  phone: string;
+  complemento: string;
+  // Only collected for card: Cybersource needs a full billing address, the
+  // same as the order checkout, even though the gift card itself does not.
+  departamento: string;
+  ciudad: string;
+  direccion: string;
+  codigoPostal: string;
+}
+
+const INITIAL_FORM: FormState = {
+  amount: '',
+  paymentMethod: 'qr',
+  ci: '',
+  name: '',
+  email: '',
+  phone: '',
+  complemento: '',
+  departamento: 'Chuquisaca',
+  ciudad: '',
+  direccion: '',
+  codigoPostal: '',
+};
+
+/**
+ * Buys a gift card to use later in any physical store.
+ *
+ * Deliberately simpler than the order checkout: no address, no shipment, no
+ * reprice. The one place complexity creeps back in is a card payment, which
+ * signs with Cybersource and needs the same full billing shape the order
+ * checkout collects — so those fields only appear once "Tarjeta" is chosen.
+ */
+export default function GiftCardsPurchasePage() {
+  const router = useRouter();
+  const dispatch = useAppDispatch();
+  const client = useAppSelector(selectClient);
+  const branchStatus = useAppSelector(selectBranchStatus);
+  const canSellOnline = useAppSelector(selectCanSellOnline);
+  const selectedBranch = useAppSelector(selectSelectedBranch);
+
+  const [config, setConfig] = useState<GiftCardConfig | null>(null);
+  const [configError, setConfigError] = useState('');
+  const [isGuestLoading, setIsGuestLoading] = useState(false);
+
+  const [form, setForm] = useState<FormState>(INITIAL_FORM);
+  const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>(
+    {},
+  );
+  const [submitError, setSubmitError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [pendingCard, setPendingCard] = useState<GiftCard | null>(null);
+  const [qrImageBase64, setQrImageBase64] = useState('');
+  const [qrGloss, setQrGloss] = useState('');
+  const [qrExpiresAt, setQrExpiresAt] = useState('');
+  const [showQRModal, setShowQRModal] = useState(false);
+  const [showCardModal, setShowCardModal] = useState(false);
+
+  const isGuestUser = isGuestEmail(client?.email);
+
+  useEffect(() => {
+    let mounted = true;
+    getGiftCardConfig()
+      .then((data) => {
+        if (mounted) setConfig(data);
+      })
+      .catch((err) => {
+        console.error('Error loading gift card config:', err);
+        if (mounted) {
+          setConfigError(
+            'No pudimos cargar la información de las gift cards. Intenta de nuevo más tarde.',
+          );
+        }
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  // Prefill name/email once we know who is buying, without overwriting
+  // something the customer already typed.
+  useEffect(() => {
+    if (!client || isGuestUser) return;
+    setForm((prev) => ({
+      ...prev,
+      name: prev.name || client.name || '',
+      email: prev.email || client.email || '',
+    }));
+  }, [client, isGuestUser]);
+
+  const handleGuestContinue = async () => {
+    setIsGuestLoading(true);
+    try {
+      AuthStorage.storeRedirectUrl(window.location.href);
+      const token = await requestGuestToken();
+      await completeLoginWithToken(token, dispatch);
+    } catch (err) {
+      console.error('Guest login error:', err);
+      setConfigError('No pudimos continuar como invitado. Intenta de nuevo.');
+    } finally {
+      setIsGuestLoading(false);
+    }
+  };
+
+  const updateField =
+    (field: keyof FormState) =>
+    (
+      e: React.ChangeEvent<
+        HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement
+      >,
+    ) => {
+      setForm((prev) => ({ ...prev, [field]: e.target.value }));
+      setErrors((prev) => ({ ...prev, [field]: undefined }));
+    };
+
+  const validate = (): boolean => {
+    const newErrors: Partial<Record<keyof FormState, string>> = {};
+    const amountNumber = Number(form.amount);
+    const minAmount = config ? Number(config.minAmount) : 0;
+
+    if (!form.amount || Number.isNaN(amountNumber) || amountNumber <= 0) {
+      newErrors.amount = 'Ingresa un monto válido';
+    } else if (config && amountNumber < minAmount) {
+      newErrors.amount = `El monto mínimo es ${formatBs(minAmount, 2)}`;
+    }
+
+    if (!form.ci.trim()) newErrors.ci = 'El CI es obligatorio';
+    if (!form.name.trim()) newErrors.name = 'El nombre es obligatorio';
+
+    if (isGuestUser && !form.email.trim()) {
+      newErrors.email = 'El correo es obligatorio para recibir el código';
+    } else if (
+      form.email.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())
+    ) {
+      newErrors.email = 'Correo inválido';
+    }
+
+    if (form.paymentMethod === 'card_online') {
+      if (!form.ciudad.trim()) newErrors.ciudad = 'La ciudad es obligatoria';
+      if (!form.direccion.trim())
+        newErrors.direccion = 'La dirección es obligatoria';
+    }
+
+    setErrors(newErrors);
+    return Object.keys(newErrors).length === 0;
+  };
+
+  const buildBilling = () => ({
+    ci: form.ci.trim(),
+    name: form.name.trim(),
+    codigoTipoDocumentoIdentidad: 1,
+    email: form.email.trim() || undefined,
+    phone: form.phone.trim() || undefined,
+    complemento: form.complemento.trim() || undefined,
+  });
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validate()) return;
+    if (!selectedBranch) {
+      setSubmitError(
+        'No pudimos identificar la tienda. Recarga la página e intenta de nuevo.',
+      );
+      return;
+    }
+
+    setSubmitError('');
+    setIsSubmitting(true);
+
+    try {
+      const giftCard = await buyGiftCard({
+        amount: Number(form.amount),
+        branchId: selectedBranch.id,
+        payment_type: form.paymentMethod,
+        billing: buildBilling(),
+        email: form.email.trim() || undefined,
+      });
+
+      setPendingCard(giftCard);
+
+      if (form.paymentMethod === 'qr') {
+        const qr = await generateGiftCardQR(giftCard.id);
+        setQrImageBase64(qr.qr);
+        setQrGloss(qr.gloss || '');
+        setQrExpiresAt(qr.qrExpiresAt);
+        setShowQRModal(true);
+      } else {
+        setShowCardModal(true);
+      }
+    } catch (error) {
+      if (isSessionExpired(error)) {
+        setSubmitError(
+          isGuestUser
+            ? 'Tu sesión de invitado expiró. Elige "Continuar sin iniciar sesión" de nuevo para seguir.'
+            : 'Tu sesión expiró. Vuelve a iniciar sesión para continuar.',
+        );
+        if (!isGuestUser) AuthStorage.clearToken();
+        return;
+      }
+      setSubmitError(
+        error instanceof Error
+          ? error.message
+          : 'No pudimos iniciar la compra. Intenta de nuevo.',
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleQRPaid = (giftCard: GiftCard) => {
+    setShowQRModal(false);
+    router.push(`/w/gift-cards/confirmed?giftCardId=${giftCard.id}`);
+  };
+
+  /**
+   * Backing out of a payment that never happened.
+   *
+   * The unpaid card is discarded rather than left behind: it would otherwise
+   * sit in "Mis gift cards" forever as a `pending_payment` nobody can use.
+   * Safe to do silently — the backend answers `409` and keeps the card active
+   * if a payment did land in the meantime, so this can never throw away money.
+   */
+  const handleAbandonPayment = async () => {
+    const card = pendingCard;
+    setShowQRModal(false);
+    setShowCardModal(false);
+    setPendingCard(null);
+    if (!card) return;
+
+    try {
+      await cancelGiftCard(card.id);
+    } catch (err) {
+      // A 409 here means it was paid after all; "Mis gift cards" will show it.
+      console.error('Could not discard the unpaid gift card:', err);
+    }
+  };
+
+  // ---- Loading / blocked states ----
+
+  if (branchStatus === 'idle' || branchStatus === 'loading') {
+    return (
+      <div className="min-h-screen bg-white">
+        <NavBar dynamicTransparent={false} />
+        <div
+          className="flex items-center justify-center"
+          style={{ minHeight: '60vh', color: '#6b7280' }}
+        >
+          Cargando...
+        </div>
+      </div>
+    );
+  }
+
+  if (!canSellOnline) {
+    return (
+      <div className="min-h-screen bg-white">
+        <NavBar dynamicTransparent={false} />
+        <div
+          className="flex items-center justify-center text-center"
+          style={{ minHeight: '60vh', padding: '1.5rem' }}
+        >
+          <p style={{ color: '#6b7280', maxWidth: '28rem' }}>
+            No pudimos conectar con la tienda para vender gift cards en este
+            momento. Recarga la página e intenta de nuevo.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (configError) {
+    return (
+      <div className="min-h-screen bg-white">
+        <NavBar dynamicTransparent={false} />
+        <div
+          className="flex items-center justify-center text-center"
+          style={{ minHeight: '60vh', padding: '1.5rem' }}
+        >
+          <p style={{ color: '#6b7280', maxWidth: '28rem' }}>{configError}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!config) {
+    return (
+      <div className="min-h-screen bg-white">
+        <NavBar dynamicTransparent={false} />
+        <div
+          className="flex items-center justify-center"
+          style={{ minHeight: '60vh', color: '#6b7280' }}
+        >
+          Cargando...
+        </div>
+      </div>
+    );
+  }
+
+  if (!config.enabled) {
+    return (
+      <div className="min-h-screen bg-white">
+        <NavBar dynamicTransparent={false} />
+        <div
+          className="flex items-center justify-center text-center"
+          style={{ minHeight: '60vh', padding: '1.5rem' }}
+        >
+          <div style={{ maxWidth: '28rem' }}>
+            <h1
+              className="font-bold text-gray-900"
+              style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}
+            >
+              Gift cards no disponibles
+            </h1>
+            <p style={{ color: '#6b7280' }}>
+              La venta de gift cards está temporalmente desactivada. Vuelve
+              pronto.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // A guest `client` set by a previous checkout can still buy — only a
+  // completely signed-out visitor needs this screen.
+  if (!client) {
+    return (
+      <div className="min-h-screen bg-white">
+        <NavBar dynamicTransparent={false} />
+        <div
+          className="flex flex-col items-center justify-center text-center"
+          style={{ minHeight: '60vh', padding: '1.5rem', gap: '1rem' }}
+        >
+          <h1
+            className="font-bold text-gray-900"
+            style={{ fontSize: '1.5rem' }}
+          >
+            Comprar una gift card
+          </h1>
+          <p style={{ color: '#6b7280', maxWidth: '26rem' }}>
+            Necesitas iniciar sesión para comprar una gift card
+          </p>
+          <GoogleLoginButton />
+          <button
+            type="button"
+            onClick={handleGuestContinue}
+            disabled={isGuestLoading}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#2563eb',
+              cursor: 'pointer',
+              fontSize: '0.875rem',
+              textDecoration: 'underline',
+            }}
+          >
+            {isGuestLoading ? 'Cargando...' : 'Continuar sin iniciar sesión'}
+          </button>
+          {configError && (
+            <p style={{ color: '#dc2626', fontSize: '0.875rem' }}>
+              {configError}
+            </p>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="min-h-screen bg-white"
+      style={{ paddingTop: 'var(--nav-height, 60px)' }}
+    >
+      <NavBar dynamicTransparent={false} />
+
+      <div
+        className="flex justify-center"
+        style={{ padding: '2rem 1rem' }}
+      >
+        <form
+          onSubmit={handleSubmit}
+          style={{ maxWidth: '32rem', width: '100%' }}
+        >
+          <h1
+            className="font-bold text-gray-900"
+            style={{ fontSize: '1.75rem', marginBottom: '0.5rem' }}
+          >
+            Comprar gift card
+          </h1>
+          <p style={{ color: '#6b7280', marginBottom: '1.5rem' }}>
+            Válida en cualquiera de nuestras tiendas físicas
+            {config.validityMonths
+              ? `, por ${config.validityMonths} ${
+                  config.validityMonths === 1 ? 'mes' : 'meses'
+                }.`
+              : ', sin vencimiento.'}
+          </p>
+
+          <div style={{ marginBottom: '1rem' }}>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                marginBottom: '0.375rem',
+              }}
+            >
+              Monto (mínimo {formatBs(config.minAmount, 2)})
+            </label>
+            <input
+              type="number"
+              min={config.minAmount}
+              step="0.01"
+              value={form.amount}
+              onChange={updateField('amount')}
+              placeholder={config.minAmount}
+              style={{
+                width: '100%',
+                padding: '0.625rem 0.75rem',
+                borderRadius: '0.5rem',
+                border: `1px solid ${errors.amount ? '#dc2626' : '#d1d5db'}`,
+              }}
+            />
+            {errors.amount && (
+              <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                {errors.amount}
+              </p>
+            )}
+          </div>
+
+          <div style={{ marginBottom: '1.25rem' }}>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                marginBottom: '0.375rem',
+              }}
+            >
+              Forma de pago
+            </label>
+            <div className="flex" style={{ gap: '0.75rem' }}>
+              {(['qr', 'card_online'] as PaymentMethod[]).map((method) => (
+                <button
+                  key={method}
+                  type="button"
+                  onClick={() =>
+                    setForm((prev) => ({ ...prev, paymentMethod: method }))
+                  }
+                  style={{
+                    flex: 1,
+                    padding: '0.625rem',
+                    borderRadius: '0.5rem',
+                    border:
+                      form.paymentMethod === method
+                        ? '2px solid #111827'
+                        : '1px solid #d1d5db',
+                    background:
+                      form.paymentMethod === method ? '#111827' : '#fff',
+                    color: form.paymentMethod === method ? '#fff' : '#111827',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {method === 'qr' ? 'QR' : 'Tarjeta'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '0.75rem',
+              marginBottom: '0.75rem',
+            }}
+          >
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  marginBottom: '0.375rem',
+                }}
+              >
+                CI
+              </label>
+              <input
+                type="text"
+                value={form.ci}
+                onChange={updateField('ci')}
+                style={{
+                  width: '100%',
+                  padding: '0.625rem 0.75rem',
+                  borderRadius: '0.5rem',
+                  border: `1px solid ${errors.ci ? '#dc2626' : '#d1d5db'}`,
+                }}
+              />
+              {errors.ci && (
+                <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                  {errors.ci}
+                </p>
+              )}
+            </div>
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  marginBottom: '0.375rem',
+                }}
+              >
+                Nombre completo
+              </label>
+              <input
+                type="text"
+                value={form.name}
+                onChange={updateField('name')}
+                style={{
+                  width: '100%',
+                  padding: '0.625rem 0.75rem',
+                  borderRadius: '0.5rem',
+                  border: `1px solid ${errors.name ? '#dc2626' : '#d1d5db'}`,
+                }}
+              />
+              {errors.name && (
+                <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                  {errors.name}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div style={{ marginBottom: '0.75rem' }}>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                marginBottom: '0.375rem',
+              }}
+            >
+              Correo {isGuestUser ? '(recibirás el código aquí)' : ''}
+            </label>
+            <input
+              type="email"
+              value={form.email}
+              onChange={updateField('email')}
+              style={{
+                width: '100%',
+                padding: '0.625rem 0.75rem',
+                borderRadius: '0.5rem',
+                border: `1px solid ${errors.email ? '#dc2626' : '#d1d5db'}`,
+              }}
+            />
+            {errors.email && (
+              <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                {errors.email}
+              </p>
+            )}
+          </div>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: '0.75rem',
+              marginBottom: form.paymentMethod === 'card_online' ? '0.75rem' : '1.5rem',
+            }}
+          >
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  marginBottom: '0.375rem',
+                }}
+              >
+                Teléfono (opcional)
+              </label>
+              <input
+                type="tel"
+                value={form.phone}
+                onChange={updateField('phone')}
+                style={{
+                  width: '100%',
+                  padding: '0.625rem 0.75rem',
+                  borderRadius: '0.5rem',
+                  border: '1px solid #d1d5db',
+                }}
+              />
+            </div>
+            <div>
+              <label
+                style={{
+                  display: 'block',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                  marginBottom: '0.375rem',
+                }}
+              >
+                Complemento (opcional)
+              </label>
+              <input
+                type="text"
+                value={form.complemento}
+                onChange={updateField('complemento')}
+                style={{
+                  width: '100%',
+                  padding: '0.625rem 0.75rem',
+                  borderRadius: '0.5rem',
+                  border: '1px solid #d1d5db',
+                }}
+              />
+            </div>
+          </div>
+
+          {form.paymentMethod === 'card_online' && (
+            <div
+              style={{
+                padding: '1rem',
+                backgroundColor: '#f9fafb',
+                borderRadius: '0.5rem',
+                marginBottom: '1.5rem',
+              }}
+            >
+              <p
+                style={{
+                  fontSize: '0.8rem',
+                  color: '#6b7280',
+                  marginBottom: '0.75rem',
+                }}
+              >
+                El pago con tarjeta necesita tu dirección de facturación.
+              </p>
+              <div style={{ marginBottom: '0.75rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.375rem',
+                  }}
+                >
+                  Departamento
+                </label>
+                <select
+                  value={form.departamento}
+                  onChange={updateField('departamento')}
+                  style={{
+                    width: '100%',
+                    padding: '0.625rem 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid #d1d5db',
+                    background: '#fff',
+                  }}
+                >
+                  {DEPARTAMENTOS.map((dep) => (
+                    <option key={dep} value={dep}>
+                      {dep}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '0.75rem',
+                  marginBottom: '0.75rem',
+                }}
+              >
+                <div>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '0.875rem',
+                      fontWeight: 600,
+                      marginBottom: '0.375rem',
+                    }}
+                  >
+                    Ciudad
+                  </label>
+                  <input
+                    type="text"
+                    value={form.ciudad}
+                    onChange={updateField('ciudad')}
+                    style={{
+                      width: '100%',
+                      padding: '0.625rem 0.75rem',
+                      borderRadius: '0.5rem',
+                      border: `1px solid ${
+                        errors.ciudad ? '#dc2626' : '#d1d5db'
+                      }`,
+                    }}
+                  />
+                  {errors.ciudad && (
+                    <p
+                      style={{
+                        color: '#dc2626',
+                        fontSize: '0.8rem',
+                        marginTop: '0.25rem',
+                      }}
+                    >
+                      {errors.ciudad}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '0.875rem',
+                      fontWeight: 600,
+                      marginBottom: '0.375rem',
+                    }}
+                  >
+                    Código postal (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.codigoPostal}
+                    onChange={updateField('codigoPostal')}
+                    style={{
+                      width: '100%',
+                      padding: '0.625rem 0.75rem',
+                      borderRadius: '0.5rem',
+                      border: '1px solid #d1d5db',
+                    }}
+                  />
+                </div>
+              </div>
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.375rem',
+                  }}
+                >
+                  Dirección
+                </label>
+                <input
+                  type="text"
+                  value={form.direccion}
+                  onChange={updateField('direccion')}
+                  style={{
+                    width: '100%',
+                    padding: '0.625rem 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: `1px solid ${
+                      errors.direccion ? '#dc2626' : '#d1d5db'
+                    }`,
+                  }}
+                />
+                {errors.direccion && (
+                  <p
+                    style={{
+                      color: '#dc2626',
+                      fontSize: '0.8rem',
+                      marginTop: '0.25rem',
+                    }}
+                  >
+                    {errors.direccion}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {submitError && (
+            <p
+              style={{
+                color: '#dc2626',
+                fontSize: '0.875rem',
+                marginBottom: '1rem',
+              }}
+            >
+              {submitError}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="bg-black text-white font-semibold rounded-lg hover:bg-gray-800 transition-colors"
+            style={{
+              width: '100%',
+              padding: '0.875rem',
+              cursor: isSubmitting ? 'default' : 'pointer',
+              opacity: isSubmitting ? 0.7 : 1,
+            }}
+          >
+            {isSubmitting ? 'Procesando...' : 'Continuar'}
+          </button>
+        </form>
+      </div>
+
+      {pendingCard && (
+        <GiftCardQRModal
+          isOpen={showQRModal}
+          onClose={handleAbandonPayment}
+          qrImageBase64={qrImageBase64}
+          giftCardId={pendingCard.id}
+          qrExpiresAt={qrExpiresAt}
+          gloss={qrGloss}
+          onPaid={handleQRPaid}
+        />
+      )}
+
+      {pendingCard && (
+        <GiftCardCardPaymentModal
+          isOpen={showCardModal}
+          giftCard={pendingCard}
+          billing={buildCybersourceBilling({
+            name: form.name,
+            email: form.email,
+            selectedCountry: 'Bolivia',
+            detailedAddress: form.direccion,
+            cityProvince: form.ciudad,
+            departamento: form.departamento,
+            city: form.ciudad,
+            streetNumber: form.direccion,
+            postalCode: form.codigoPostal,
+            isLoggedIn: !!client && !isGuestUser,
+          })}
+          onCancel={handleAbandonPayment}
+        />
+      )}
+    </div>
+  );
+}

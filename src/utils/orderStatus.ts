@@ -1,6 +1,6 @@
 import { ORDER_STATUS } from '@/constants/orders';
 
-export type OrderStatus = 'expired' | 'pending' | 'paid' | 'sent';
+export type OrderStatus = 'expired' | 'pending' | 'paid' | 'sent' | 'cancelled';
 
 /**
  * The status to show the customer.

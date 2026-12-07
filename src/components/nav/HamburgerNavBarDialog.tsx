@@ -57,6 +57,14 @@ const HamburgerNavBarDialog: React.FC<{
           fontColor="var(--color-primary)"
           targetUrl={`/${currentGender}/information#purchase`}
         />
+        {/* Reachable without an account: buying one only needs a guest
+            session, so it cannot live behind the account panel. */}
+        <NavBarImageButton
+          content="GIFT CARDS"
+          backgroundColor="var(--color-secondary)"
+          fontColor="var(--color-primary)"
+          targetUrl="/w/gift-cards"
+        />
       </div>
       {/* Spacer */}
       <div

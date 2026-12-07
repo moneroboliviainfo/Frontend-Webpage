@@ -194,6 +194,15 @@ export default function NavBar({
             >
               SOBRE NOSOTROS
             </NavBarLink>
+            {/* Public entry point on purpose: a gift card can be bought with a
+                guest session, and the only other link lives inside the account
+                panel — which a signed-out visitor never gets to see. */}
+            <NavBarLink
+              href="/w/gift-cards"
+              active={pathname.startsWith('/w/gift-cards')}
+            >
+              GIFT CARDS
+            </NavBarLink>
             <NavBarDropdown
               show={showMenu}
               showDropdownMenu={() => setShowMenu(true)}

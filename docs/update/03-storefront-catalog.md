@@ -8,7 +8,7 @@ compartir lógica", es que nadie lo expuso ahí a propósito.
 ## Productos
 
 ```
-GET /web-page/products?limit=&page=&search=&days=&discounts=
+GET /web-page/products?limit=&page=&search=&days=&discounts=&branchId=
 GET /web-page/products/:id?branchId=
 ```
 
@@ -18,7 +18,9 @@ GET /web-page/products/:id?branchId=
   Pantalón"). Se usan las primeras 8 palabras. No busca por SKU, color ni
   categoría (para cruzar categorías: `GET /searchs/advanced`, abajo).
 - `discounts` acepta `true` o `false`: con o sin descuento **vigente para la
-  web** (activo, en fechas y con `appliesOnline`). Otro valor → `400`.
+  web de la sucursal elegida** (activo, en fechas y que aplique en la web de
+  `branchId`; sin `branchId`, en la web de alguna sucursal). Otro valor →
+  `400`.
 - `days` (entero positivo): productos creados en los últimos N días, para
   "novedades".
 - El listado viene **ordenado por `id` ascendente** y sus `productColors` no
@@ -42,8 +44,11 @@ GET /web-page/products/:id?branchId=
   outfit ahora trae además su `size`.
 - Los descuentos que trae un producto ya vienen filtrados por vigencia real:
   un descuento con `isActive: false`, fuera de rango de fechas, o que no
-  aplica al canal (`appliesOnline`) **no aparece** — no hace falta que el
-  frontend re-valide fechas.
+  aplica en la **web de la sucursal elegida** (`?branchId=`) **no aparece** —
+  no hace falta que el frontend re-valide nada. **Mandá siempre `?branchId=`**
+  (también en el listado): sin él se muestra el descuento si aplica en la web
+  de *alguna* sucursal, y el cliente podría ver un descuento que al pagar no
+  tiene. Ver "Descuentos por sucursal" abajo.
 
 ## Categorías / Subcategorías / Tallas / Outfits / Places
 
@@ -52,9 +57,9 @@ Solo lectura. Ojo: no todos los listados paginan.
 | Endpoint | Paginado | Qué trae |
 |---|---|---|
 | `GET /web-page/categories` | No | Categorías con `subcategories` |
-| `GET /web-page/categories/:id` | — | Subcategorías con sus productos, colores y descuento vigente (sin variantes ni stock) |
+| `GET /web-page/categories/:id?branchId=` | — | Subcategorías con sus productos, colores y descuento vigente en la web de `branchId` (sin variantes ni stock) |
 | `GET /web-page/subcategories?limit=&page=&search=` | Sí | Subcategorías con `products` |
-| `GET /web-page/subcategories/:id` | — | Productos con colores y descuento vigente (sin variantes ni stock) |
+| `GET /web-page/subcategories/:id?branchId=` | — | Productos con colores y descuento vigente en la web de `branchId` (sin variantes ni stock) |
 | `GET /web-page/sizes?limit=&page=&search=` | Sí | Tallas |
 | `GET /web-page/sizes/:id` | — | Una talla |
 | `GET /web-page/outfits` | No | Outfits con `productColors` (sin producto, variantes ni stock) |
@@ -86,12 +91,13 @@ toda la web, y solo cambia el stock de cada talla.
 ## Descuentos
 
 ```
-GET /web-page/discounts
-GET /web-page/discounts/first-discount   # el vigente creado más recientemente, o vacío si no hay ninguno
-GET /web-page/discounts/:id
+GET /web-page/discounts?branchId=
+GET /web-page/discounts/first-discount?branchId=   # el vigente creado más recientemente, o vacío si no hay ninguno
+GET /web-page/discounts/:id?branchId=
 ```
-Solo devuelven descuentos activos, vigentes y con `appliesOnline`. Sin paginar,
-del más nuevo al más viejo.
+Solo devuelven descuentos activos, vigentes y que aplican en la **web de la
+sucursal elegida** (sin `branchId`: en la web de alguna). Un descuento que no
+aplica ahí da `404` en `/:id`. Sin paginar, del más nuevo al más viejo.
 
 ## Sucursales
 
@@ -138,12 +144,17 @@ GET /searchs/advanced?limit=&page=&search=   → búsqueda paginada de productos
 Público. `type` en el primero acepta `male` o `female`; sin él, los 10 más
 buscados en general.
 
-## Descuentos por canal — lo que hay que saber
+## Descuentos por sucursal — lo que hay que saber
 
-`Discount` tiene `appliesOnline` y `appliesInStore` (ambos `true` por
-default). Un mismo producto puede tener descuento visible en la tienda
-física y no en la web, o viceversa. **Esto ya lo resuelve el backend** en
-cada endpoint relevante (catálogo, cart, reprice) — el frontend no necesita
-recalcularlo, pero sí saber que el precio/descuento que ve un cliente
-navegando la web puede diferir del que ve un cajero en el POS para el mismo
-producto, y es correcto.
+Cada descuento elige en qué **sucursal** y **canal** aplica: la tienda física
+y/o la web de cada sucursal (ver [09](09-admin-catalog-crud.md) §Descuentos).
+Un mismo producto puede tener descuento en la web de A y no en la de B, o en
+la tienda física y no en la web. **Esto ya lo resuelve el backend** en cada
+endpoint relevante (catálogo, cart, reprice) — el frontend no necesita
+recalcularlo, solo **mandar la sucursal elegida** (`?branchId=` en el
+catálogo, `branchId` en el body de `/cart` y del reprice). El precio que se
+cobra siempre sale del reprice con la sucursal de la venta.
+
+`appliesOnline`/`appliesInStore` siguen en la respuesta pero están
+**obsoletos**: dicen si aplica en ese canal de *alguna* sucursal, no de la
+elegida. No los usen para decidir.

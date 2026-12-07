@@ -192,7 +192,10 @@ const OrderConfirmedContent: React.FC = () => {
         }
 
         setOrderData({
-          orderNumber: data.id || orderId,
+          // The number the customer knows: a staff edit replaces the record,
+          // and its new `id` is one they have never seen. `inherited_id`
+          // carries the original across edits.
+          orderNumber: data.inherited_id ?? data.id ?? orderId,
           selectedCountry: data.address?.country || 'Bolivia',
           selectedDeliveryMethod: data.shipment?.name || 'Envío a terminal',
           subtotal: calculatedSubtotal,

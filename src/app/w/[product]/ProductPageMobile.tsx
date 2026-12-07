@@ -16,6 +16,9 @@ import {
 } from '@/utils/categoryProducts';
 import { Product } from '@/components/ProductsGallery';
 import { API_URL } from '@/shared/config/env';
+import { useAppSelector } from '@/store/hooks';
+import { selectBranchId, selectBranchStatus } from '@/store/branchSlice';
+import { withBranch } from '@/shared/api/branchQuery';
 
 type ProductDetails = {
   multimedia: Array<{ image: string; label: string }>;
@@ -60,6 +63,8 @@ const ProductPageMobile: React.FC<Props> = ({
   enableSwipeNavigation = true,
   initialColorCode,
 }) => {
+  const branchId = useAppSelector(selectBranchId);
+  const branchStatus = useAppSelector(selectBranchStatus);
   const [showVideo, setShowVideo] = useState(false);
   // Helper function to check if a color has any available sizes
   const isColorAvailable = (colorIndex: number) => {
@@ -291,6 +296,9 @@ const ProductPageMobile: React.FC<Props> = ({
   // Fetch accessories based on product gender
   useEffect(() => {
     if (!productDetails.gender || accessoriesFetchedRef.current) return;
+    // Discounts apply per branch and channel: asking before the branch
+    // resolves would show a price this customer may not get.
+    if (branchStatus === 'idle' || branchStatus === 'loading') return;
 
     const fetchAccessories = async () => {
       try {
@@ -301,7 +309,7 @@ const ProductPageMobile: React.FC<Props> = ({
             : ACCESSORIES_CATEGORY_IDS.women;
 
         const response = await fetch(
-          `${API_URL}web-page/categories/${categoryId}`,
+          withBranch(`${API_URL}web-page/categories/${categoryId}`, branchId),
         );
         if (!response.ok) return;
 
@@ -314,7 +322,7 @@ const ProductPageMobile: React.FC<Props> = ({
     };
 
     fetchAccessories();
-  }, [productDetails.gender]);
+  }, [productDetails.gender, branchId, branchStatus]);
 
   const handleAddAccessoryToCart = (
     productId: number,

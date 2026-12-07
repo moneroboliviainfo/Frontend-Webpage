@@ -3,6 +3,7 @@ import { apiFetch } from '@/shared/api/client';
 import { getCart } from '@/shared/storage/cartStorage';
 import { FEATURE_FLAGS } from '@/shared/config/features';
 import type { CartItem } from '@/types/cart';
+import type { ClientOrder } from '@/store/clientSlice';
 
 interface CreateOrderRequest {
   items: string; // cart token
@@ -38,6 +39,25 @@ interface GenerateQRResponse {
   qr: string; // base64 image string
   gloss?: string; // optional gloss field
 }
+
+/**
+ * Self-service cancel of the customer's own order.
+ *
+ * Only works while the order is still `PENDING`: once paid the customer
+ * cannot undo it alone and the backend answers `404` — the same `404` it
+ * gives for an order that expired or belongs to someone else, deliberately,
+ * so nothing leaks about which orders exist.
+ *
+ * The cancelled order then **disappears**: it stops coming back in `orders[]`
+ * and its detail answers `404`. That is why the caller has to use this
+ * response to show the result — re-reading it is not an option.
+ */
+export const cancelOrder = (orderId: number): Promise<ClientOrder> =>
+  apiFetch<ClientOrder>(`web-page/customers/cancel/order/${orderId}`, {
+    method: 'POST',
+    auth: true,
+    errorMessage: 'No pudimos cancelar el pedido',
+  });
 
 export const createOrder = (
   orderData: CreateOrderRequest,

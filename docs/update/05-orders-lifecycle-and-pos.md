@@ -21,23 +21,33 @@ Puntos clave:
 - **Cancelar** restaura el stock (revierte la reserva/descuento), no importa
   en qué estado estuviera (salvo `CANCELLED_FOR_EDIT`→`COMPLETED_EDITION`,
   que no es cancelación).
-- **"Editar" una orden pagada nunca es un PATCH silencioso**: es
-  cancelar-y-recrear. La orden vieja queda con status
-  `CANCELLED_FOR_EDIT` → `COMPLETED_EDITION`, y se genera una **orden nueva**
-  enlazada por `inherited_id`. Si el frontend muestra historial, mostrá la
-  cadena completa, no solo el id que el usuario tiene a mano.
+- **"Editar" una orden pagada nunca la modifica**: se crea una **orden
+  nueva** (réplica) enlazada por `inherited_id`; la vieja queda
+  `CANCELLED_FOR_EDIT` mientras dura la edición y `COMPLETED_EDITION` al
+  terminar. Desde el modelo nuevo (ver
+  [19](19-payment-step-and-sale-edits.md) §6) la réplica cobra la diferencia
+  y una edición sin cobrar se puede deshacer. Si el frontend muestra
+  historial, mostrá la cadena completa, no solo el id que el usuario tiene a
+  mano.
 
 ## `OrderType`: `in_store` | `online`
 
-Determina qué descuentos aplican (`appliesInStore`/`appliesOnline`), el
-`payment_type` permitido, y varía el flujo de confirmación.
+Determina qué descuentos aplican (los de la tienda física o los de la web
+**de la sucursal de la venta**, ver [09](09-admin-catalog-crud.md)
+§Descuentos), el `payment_type` permitido, y varía el flujo de confirmación.
 
-## `PaymentType`: `qr` | `cash` | `card` | `card_online`
+## `PaymentType`: `qr` | `cash` | `card` | `card_online` | `mixed` | `null`
 
 - `cash` y `card` (tienda física, datáfono) se tratan igual: confirmación
   **manual** por el cajero/manager, nunca automática.
 - `qr` (BNB) y `card_online` (Cybersource) se confirman por **webhook**, el
   frontend no llama nada para "cerrar" el pago.
+- **`mixed`**: venta en tienda cobrada con varios medios (efectivo +
+  datáfono + QR). Lo pone el backend; ningún body lo acepta.
+- **`null`**: venta en tienda que todavía no eligió la forma de pago.
+- Para mostrar con qué se pagó, usar `paymentMethods`
+  (`["cash","qr","giftCard"]`). Detalle en
+  [19-payment-step-and-sale-edits.md](19-payment-step-and-sale-edits.md) §1.
 
 ## Flujo POS completo
 
@@ -47,9 +57,17 @@ POST /auth/login                 → token de MANAGER o CASHIER
 POST /dailyCash/open
 { "openingAmount": "200.00" }
 ```
-Una caja abierta por sucursal a la vez — si ya hay una abierta,
-`409 Conflict`. `GET /dailyCash/current` para saber si ya hay una abierta
-antes de intentar abrir otra.
+**Cada cajero/encargado abre la suya** (una por usuario; varias por
+sucursal). Al entrar al POS:
+1. `GET /dailyCash/pending-count` — si devuelve una caja, su dueño tiene que
+   registrar el conteo (`POST /dailyCash/:id/count`) antes de seguir: se cerró
+   sola a la medianoche.
+2. `GET /dailyCash/current` — si tiene una abierta, seguir; si da 404, pedir
+   el monto de apertura y `POST /dailyCash/open`.
+
+**Sin caja abierta no se puede vender ni confirmar**:
+`409 No tienes una caja abierta: ábrela para vender`. Detalle en
+[07-branches-daily-cash-billing.md](07-branches-daily-cash-billing.md).
 
 ### 2. Armar la venta
 ```
@@ -79,23 +97,40 @@ reprice devuelve `advanceApplied` y `amountDue`: **cobrá `amountDue`**, no
 ### 3. Crear la orden
 ```
 POST /orders/in-store
-{ "items": "<token>", "payment_type": "cash", "billing": {...}, "branchTransferId?": <pedido> }
-→ Order { id, status: "pending", totalPrice, ... }
+{ "items": "<token>", "payment_type?": "cash", "billing": {...}, "branchTransferId?": <pedido> }
+→ Order { id, status: "pending", totalPrice, payment_type, paymentMethods, ... }
 ```
+`payment_type` es **opcional**: sin él, la venta nace sin forma de pago
+(`payment_type: null`) y se elige en el paso siguiente. Con él, todo con ese
+medio, como antes.
+
+### 3b. Elegir la forma de pago (pagos mixtos, gift card)
+```
+PUT /orders/:id/payment
+{ "payments": [ { "method": "cash", "amount": 100 }, { "method": "qr", "amount": 150 } ],
+  "giftCard?": { "code": "GC-…", "amount?": 50 } }
+→ { ..., "nextStep": "confirm" | "qr" }
+```
+Repetible mientras la venta siga `pending`. La gift card **solo** se aplica
+acá. Body, errores y pantalla sugerida en
+[19-payment-step-and-sale-edits.md](19-payment-step-and-sale-edits.md) §2–§5.
 
 ### 4. Confirmar el pago
 
-**Efectivo/datáfono** — el cajero cobra y confirma a mano:
+**Todo en el momento** (efectivo, datáfono, gift card; `nextStep: "confirm"`)
+— el cajero cobra y confirma a mano:
 ```
 POST /orders/confirm/:id
 → Order { status: "sent" }   (stock recién se descuenta acá)
 ```
-Solo funciona si la orden está `PENDING`, es `IN_STORE`, y `payment_type`
-es `cash` o `card` (no `qr`). Si la orden es de otra sucursal, `404`.
+Solo funciona si la orden está `PENDING` y es `IN_STORE`. Si la orden es de
+otra sucursal, `404`. Sin forma de pago elegida, con una parte por QR o con
+tarjeta online → `409` (ver [19](19-payment-step-and-sale-edits.md) §3).
 
-**QR**:
+**Con parte QR** (`nextStep: "qr"`): el cajero cobra primero lo demás y
+después:
 ```
-POST /payments/generate-qr { "orderId": 1 }
+POST /payments/generate-qr { "orderId": 1 }      → QR solo por la parte QR (qrPaid)
 → mostrar QR al cliente, pollear /payments/verify/:id
 ```
 La confirmación la hace el webhook de BNB solo — no hay paso manual.
@@ -118,10 +153,13 @@ de asumir que existe).
 
 ### 6. Cancelar una venta (si hace falta)
 ```
-POST /orders/cancel/:id      → CANCELLED, restaura stock y reserva
+POST /orders/cancel/:id      → CANCELLED, restaura stock y reserva (una venta cobrada, solo dentro de saleEditDays: ver 19 §6.0)
 ```
 Cualquier estado (`PENDING`, `PAID`, `SENT`) menos ya cancelada/completada.
-Guarda quién y cuándo (`cancelledBy`, `cancelledAt`). Si la venta retiraba
+Guarda quién y cuándo (`cancelledBy`, `cancelledAt`). Si la orden es la
+**réplica pendiente de una edición**, cancelarla **deshace la edición**: la
+venta original vuelve (ver [19](19-payment-step-and-sale-edits.md) §6.4). Si
+la venta se pagó en parte con gift card, el saldo vuelve a la gift card solo. Si la venta retiraba
 un pedido entre sucursales, ese pedido vuelve a "esperando al cliente". Si
 además el pedido se cobró al pedir, al cliente se le devuelve solo lo que
 cobró esta venta (`totalPrice − advanceApplied`); el anticipo sigue en el
@@ -130,19 +168,131 @@ pedido. Para **corregir** una venta de retiro de un pedido cobrado usá
 se puede enlazar y el cliente pierde el anticipo.
 
 ### 7. Editar una venta ya cerrada
+
+> **Modelo nuevo.** El detalle completo (respuestas, errores, cobrar la
+> diferencia, deshacer, vuelta automática) está en
+> [19-payment-step-and-sale-edits.md](19-payment-step-and-sale-edits.md) §6.
+> Acá, el resumen y la regla de precio.
+
 ```
-POST /orders/cancel-for-edit/:id     → orden vieja pasa a CANCELLED_FOR_EDIT
-PATCH /orders/:id
-{ "items": "<jwt del carrito nuevo, ya repriceado>" }
-→ se crea una Order NUEVA con los items nuevos, confirmada automáticamente
-  (fuerza CASH+SENT), la vieja pasa a COMPLETED_EDITION
+POST /orders/:id/edit-reprice   { "items": "<jwt>" }      → vista previa (después de cada cambio)
+PATCH /orders/:id               { "items": "<mismo jwt>" } → { ...réplica, amountDue, nextStep: "done" | "payment" }
+POST /orders/:id/cancel-edit                               → deshacer una edición sin cobrar
 ```
-Dos pasos separados y obligatorios en ese orden — no hay un PATCH directo
-sin pasar por `cancel-for-edit` primero. Los pedidos online con envío FedEx
-**no se pueden editar**: `cancel-for-edit` los rechaza de entrada con
-`400 Order N cannot be edited: it cannot be recreated for its type (e.g. FedEx shipping orders)`,
-sin tocar la orden (antes fallaba recién en el `PATCH`, con la orden ya
-trabada). Ocultá "editar" para esos pedidos.
+
+- Se edita la venta tal como está (`sent` / `paid`): **ya no hace falta**
+  `POST /orders/cancel-for-edit/:id` (sigue existiendo por compatibilidad).
+- La venta corregida **no puede valer menos** que la original (`400`).
+- **Sin diferencia** (`nextStep: "done"`): queda hecha en el acto; la
+  original pasa a `completed_edition`.
+- **Con diferencia** (`nextStep: "payment"`): la réplica (otro `id`) queda
+  `pending` y se cobra `amountDue` con el paso de pago **sobre la réplica**
+  (`PUT /orders/<réplica>/payment` → confirmar o QR). Al confirmarse termina
+  la edición. Si no se cobra, se deshace con `cancel-edit` o vuelve sola al
+  vencer.
+- Una edición a la vez (`409` si ya hay una réplica sin cobrar).
+- Ventas web: solo sin diferencia (con diferencia → `409`).
+- Los pedidos online con envío FedEx **no se pueden editar**:
+  `400 Order N cannot be edited: it cannot be recreated for its type (e.g. FedEx shipping orders)`.
+  Ocultá "editar" para esos pedidos.
+
+**Precio en la venta corregida (desde el 10/11/2026).** Editar es corregir
+un error de registro, no volver a vender: lo que ya se cobró **conserva el
+precio y el descuento de la venta original**, aunque hoy sean otros.
+- Va **por producto**, no por variante: cambiar talla o color del mismo
+  producto mantiene el precio cobrado.
+- Hasta la cantidad que tenía ese producto en la venta original. Las
+  unidades de más, o un producto que no estaba, van **al precio de hoy**,
+  en una línea aparte (la venta corregida puede traer dos líneas de la misma
+  variante con distinto precio: mostrarlas tal cual).
+- Las prendas de un pedido cobrado siguen con su precio congelado, como
+  antes.
+- **Vista previa:** en modo edición, después de cada cambio del carrito,
+  usar `POST /orders/:id/edit-reprice` **en vez de** `POST /orders/reprice`
+  (que no conoce la venta y mostraría los precios de hoy). Acepta la venta
+  `sent`, `paid` o `cancelled_for_edit` (M, C — solo su sucursal, si no
+  `404`):
+
+  ```
+  POST /orders/:id/edit-reprice
+  { "items": "<jwt del carrito nuevo>" }
+  →
+  {
+    "items": [ { "variantId", "quantity", "unit_price", "discountValue", "totalPrice" } ],
+    "total": "260.00",
+    "advanceApplied": "0.00",          // pedido cobrado que la venta retiraba (si hay)
+    "errorsStock": [],
+    "keptPrices": [                    // lo cobrado en la venta original, una entrada por línea
+      { "productId": 7, "productName": "Polera P", "unitPrice": 100,
+        "discountValue": 20, "quantity": 2, "remaining": 0 }
+    ],
+    "shipmentPrice": "0.00",           // web: el envío ya pagado (se conserva)
+    "orderTotal": "260.00",            // total de la venta corregida
+    "editCredit": "160.00",            // lo ya pagado
+    "minimumTotal": "160.00",          // no puede quedar por debajo
+    "belowMinimum": false,             // true = el PATCH daría 400
+    "amountDue": "100.00",             // diferencia a cobrar
+    "differenceBlocked": false         // web con diferencia: el PATCH daría 409
+  }
+  ```
+
+  Son exactamente los números que va a usar el `PATCH` con ese mismo
+  carrito. `remaining` = unidades de ese producto que todavía entrarían al
+  precio original: sirve para avisar "Polera P: precio original 80 (quedan
+  N u.)". Para buscar y agregar prendas se sigue usando `GET /variants`, que
+  muestra el precio de hoy (no sabe de la edición). Sin stock para las
+  unidades **nuevas** → `400`, igual que `reprice`.
+
+#### Flujo de la pantalla de edición
+
+1. El cajero toca "Editar" en una venta `sent`/`paid`. Precargar el carrito
+   con sus items (`GET /orders/:id`) y armarlo con
+   `POST /cart?type=<type de la venta>` y `branchId` de la venta en el body.
+   Para buscar prendas, `GET /variants`.
+2. **Después de cada cambio del carrito** → `POST /orders/:id/edit-reprice`.
+   Los precios, líneas, total y "A cobrar" (`amountDue`) salen **de esta
+   respuesta**. Con `belowMinimum: true` deshabilitar "Guardar" ("no puede
+   valer menos de Bs `minimumTotal`"); en la web, con
+   `differenceBlocked: true`, avisar que no se puede cobrar la diferencia.
+3. "Guardar" → `PATCH /orders/:id` con el **mismo** token. Con
+   `nextStep: "done"`, listo. Con `"payment"`, abrir la pantalla de cobro con
+   el **`id` de la réplica** y "Por cobrar" = `amountDue`, con un botón
+   "Cancelar edición" (`POST /orders/:id/cancel-edit`).
+
+Errores de `edit-reprice`:
+- `404 Order N not found or not paid / sent / cancelled for edit`: la venta
+  no está en esos estados o es de otra sucursal.
+- `400 Insufficient stock for variants: [ids]`: no hay stock para las
+  unidades nuevas; marcar esas variantes. Mismo error que daría el `PATCH`.
+- `401 Invalid or expired token`: el token del carrito venció; volver a
+  armarlo con `POST /cart`.
+
+Cómo mostrar `keptPrices`:
+- `unitPrice` es el **precio de lista** cobrado y `discountValue` el % que
+  se le aplicó. Mostrar por ejemplo "Polera P — precio original Bs 100 −20%
+  (quedan 2 u.)". No calcular el total en el front: los totales vienen
+  ya redondeados en `items[].totalPrice`, `total` y `orderTotal`.
+- Puede haber **varias entradas del mismo producto** (la venta original
+  tenía varias líneas): sumar `remaining` por `productId` para el aviso.
+- `remaining: 0` en todas = ya se usaron todas las unidades al precio
+  original; lo que se agregue va al precio de hoy.
+- En `items` puede venir **la misma variante en dos líneas** con distinto
+  precio (parte al precio original, parte al de hoy). Mostrarlas así, sin
+  juntarlas.
+
+Ejemplo: la venta original tenía 2 Polera P (talla 36) a Bs 100 −20% = 160.
+Hoy la Polera P vale 100 sin descuento.
+
+| Carrito nuevo | `items` de `edit-reprice` | `orderTotal` | `amountDue` | ¿Se puede guardar? |
+|---|---|---|---|---|
+| 2 P talla 38 | 2 × 100 −20% = 160 | 160 | 0 | sí, `done` |
+| 1 P talla 36 | 1 × 100 −20% = 80 | 80 | 0 | **no**: `belowMinimum` (80 < 160) |
+| 3 P talla 38 | 2 × 100 −20% = 160 y 1 × 100 = 100 | 260 | 100 | sí, `payment` (cobrar 100) |
+| 2 P + 1 Q (otro producto) | P a 160 y Q al precio de hoy | 160 + Q | Q | sí, `payment` |
+
+**La caja**: cada versión guarda su propia plata en su caja. La original, lo
+que se cobró al venderla; la réplica, **solo la diferencia**, en la caja de
+quien la cobra. Una edición sin diferencia no pide caja ni mueve plata.
 
 ### Despachar un pedido online (PAID → SENT)
 ```
@@ -177,17 +327,73 @@ central". El piso vuelve a cuadrar cuando entra esa prenda; el campo no cambia
 después, queda como registro. Si la prenda no existe en ningún lado, la devolución
 y la anulación de la factura se hacen a mano.
 
+#### Aviso de ventas en línea por despachar
+```
+GET /orders/pending-count?branchId=     (A, S, M, C)
+→ {
+    "toShip": 4,                  // ventas online PAID (pagadas, sin enviar)
+    "toShipFedex": 1,             // de esas, cuántas van por FedEx
+    "fedexNeedsNewTracking": 0,   // FedEx con la guía cancelada: no se despachan sin código nuevo
+    "oldestPaidAt": "2026-11-17T15:20:00.000Z",  // null si toShip = 0
+    "orderIds": [812, 815, 820, 821]             // la de pago más antiguo primero
+  }
+```
+Mismo patrón que `GET /branch-transfers/pending-count`: consultarlo cada ~30 s
+(no hay websockets) y mostrar el badge con `toShip`.
+
+- **Sucursal**: MANAGER/CASHIER cuentan siempre la suya (`branchId` se
+  ignora). ADMIN/SUPERVISOR: la de `?branchId`, o **todas** si no se manda
+  (a diferencia de `GET /orders`, que exige sucursal).
+- **`orderIds`**: para redirigir. Con una sola, ir directo a su detalle
+  (`GET /orders/:id`); con varias, al listado `GET /orders?type=online&status=paid`
+  (o a la primera, que es la que más espera). El ADMIN sin `branchId` recibe ids
+  de varias sucursales: `GET /orders/:id` le funciona igual, pero para el listado
+  necesita elegir sucursal.
+- **`fedexNeedsNewTracking` > 0**: alerta aparte ("Guía FedEx cancelada"), ver
+  arriba.
+- **`oldestPaidAt`**: para "hay una venta esperando desde hace X".
+
 ### 8. Cerrar caja
 ```
+GET /dailyCash/current                 → summary: totales en vivo por medio de pago
+                                         + expenses: gastos y retiros de la caja
+POST /dailyCash/:id/expenses           (opcional: gastos/retiros que falten)
 POST /dailyCash/:id/close
-{ "closingAmount": "1350.00", "closingNote?": "..." }
+{ "closingAmount": "1090.00", "closingNote?": "..." }   // solo el efectivo contado
 ```
-El `expectedAmount` (cuánto debería haber) se **recalcula en vivo** al
-cerrar, no es un contador que se va incrementando — así que no hace falta
-que el frontend lo vaya llevando. Es **apertura + ventas + anticipos de
-pedidos − devoluciones**, con el desglose en `salesAmount`,
-`advancesAmount` y `refundsAmount` (ver
+Pantalla de cierre: mostrar del `summary` de `GET /dailyCash/current` el
+total en **efectivo**, **tarjeta** y **QR**, los **gastos** y **retiros**
+(`expenses`, `withdrawals`) y el **efectivo esperado en el cajón**
+(`expectedCash`, ya descontados los gastos y retiros); dejar agregar los
+gastos/retiros que falten antes de contar. El cajero cuenta solo el efectivo
+y lo manda como `closingAmount`. La respuesta del cierre trae lo mismo
+guardado (`cashAmount`, `cardAmount`, `qrAmount`, `expensesAmount`,
+`withdrawalsAmount`, `expectedCashAmount`); sobrante/faltante =
+`closingAmount − expectedCashAmount`.
+
+**Gastos y retiros durante el turno**: cuando el cajero paga algo con la
+plata del cajón (taxi, limpieza…) o la saca (depósito, entrega al
+encargado), se registra en el momento con `POST /dailyCash/:id/expenses`
+(gasto con categoría, retiro sin categoría). Detalle en
+[07-branches-daily-cash-billing.md](07-branches-daily-cash-billing.md)
+§Gastos y retiros.
+
+Solo la caja propia. El `expectedAmount` (cuánto debería haber) se
+**recalcula en vivo** al cerrar con lo que entró en **esa** caja, no es un
+contador que se va incrementando — así que no hace falta que el frontend lo
+vaya llevando. Es **apertura + ventas + anticipos de pedidos −
+devoluciones − gastos − retiros**, con el desglose en `salesAmount`,
+`advancesAmount`, `refundsAmount`, `expensesAmount` y `withdrawalsAmount`, más
+`giftCardSalesAmount` y `giftCardRefundsAmount` (gift cards vendidas y
+devueltas en el turno, [18](18-gift-cards.md) §8). Una venta mixta reparte
+su plata entre los medios. Da `409` si queda algo a medio cobrar (ventas
+pendientes, un QR de anticipo o de gift card vivo); a la medianoche la caja se
+cierra sola y queda el conteo pendiente (ver
 [07-branches-daily-cash-billing.md](07-branches-daily-cash-billing.md)).
+
+Registrar la forma de pago (`PUT /orders/:id/payment`) y confirmar a mano
+(`POST /orders/confirm/:id`) pasan la venta a la caja de **quien lo hace**,
+que también necesita la suya abierta.
 
 ## Consultar órdenes (MANAGER, CASHIER, ADMIN y SUPERVISOR)
 
@@ -198,6 +404,11 @@ GET /orders/export/exel        (A, S, M — genera un Excel, no JSON)
 ```
 `ci`/`name`/`orderId` buscan por datos de facturación o por id (incluye
 `inherited_id`, o sea encuentra también la orden nueva de una edición).
+`paymentType=cash|card|qr|card_online` trae toda venta que **usó** ese medio
+(sola o mixta) y `paymentType=mixed` las que combinaron varios
+([19](19-payment-step-and-sale-edits.md) §7). El Excel ya no lista ventas
+`pending` y sus totales son lo cobrado en el período (filas nuevas "TOTAL
+GIFT CARD" y "TOTAL ANTICIPOS DE PEDIDOS").
 ADMIN y SUPERVISOR pueden ver cualquier sucursal (con `?branchId=`);
 MANAGER/CASHIER solo la suya, sin poder elegir otra.
 
@@ -214,7 +425,13 @@ MANAGER/CASHIER solo la suya, sin poder elegir otra.
 | `paidAt` | cuándo se pagó (confirmación manual en tienda, QR o tarjeta) |
 | `cancelledAt` | cuándo se canceló (`CANCELLED` o `CANCELLED_FOR_EDIT`) |
 | `sentAt` | cuándo pasó a `SENT` vía `change-status` |
-| `facturasAnteriores` | facturas reemplazadas al refacturar (ver [07](07-branches-daily-cash-billing.md)) |
+| `facturasAnteriores` | las otras facturas de la venta: reemplazadas al refacturar y las de versiones anteriores si se editó (ver [07](07-branches-daily-cash-billing.md)) |
+| `facturaDesactualizada` | `true` = la `factura` mostrada es de antes de la última edición (también en el listado; ver [07](07-branches-daily-cash-billing.md) "Factura de una venta editada") |
+| `editableUntil` | ISO: hasta cuándo (exclusivo) se puede empezar a editar o cancelar la venta cobrada (también en el listado; ver [19](19-payment-step-and-sale-edits.md) §6.0) |
+| `amountDue` | Lo que falta cobrar de una venta `pending` (en una réplica, la diferencia); `null` si no está `pending` ([19](19-payment-step-and-sale-edits.md) §1) |
+| `facturaAnulableHasta` | ISO: hasta cuándo (exclusivo) se puede anular la `factura` `VALIDADA` (o revertir la `ANULADA`) según el SIN; `null` si no aplica ([07](07-branches-daily-cash-billing.md)) |
+| `editedAt` | réplica de una edición: cuándo se editó (su `createdAt` es el de la venta original) |
+| `voidedQrIds` | QR anulados en el banco (cambio de forma de pago, edición cancelada): ya no se pueden pagar |
 
 Los actores vienen como `{ id, name }` o `null`.
 

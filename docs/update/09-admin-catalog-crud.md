@@ -148,10 +148,81 @@ DELETE /discounts/permanents      (A)   borra TODOS los permanentes — ojo, no 
 DELETE /discounts/seasonals       (A)   borra TODOS los de temporada — ídem
 DELETE /discounts/:id             (A)   borra uno puntual
 ```
-`appliesOnline`/`appliesInStore` viven en el DTO de create/update — ver
-[Discount visibility tradeoff] en el modelo de datos si necesitás fechas de
-vigencia exactas; confirmar en Swagger. Lectura pública:
-`GET /web-page/discounts`, `/first-discount`, `/:id`.
+Lectura pública: `GET /web-page/discounts`, `/first-discount`, `/:id`.
+
+### Fechas y vigencia (desde el 10/11/2026)
+
+- Temporada: `startDate` y `endDate` **obligatorias** al crear; al editar,
+  omitidas = no cambian, pero si vienen deben ser fechas válidas (`null` →
+  `400`). Inicio posterior al fin → `400`, también en un PATCH que manda una
+  sola (se compara con la guardada).
+- Permanente: no lleva fechas.
+- **Vigente** = activo y, si es de temporada, con las dos fechas y hoy entre
+  ellas. Es la misma regla para el precio (POS, web, anticipo) y para los
+  listados web.
+- **`GET /discounts` (admin)** trae los vigentes **y los programados**
+  (activos que todavía no empezaron), marcados con `scheduled: true`: esos
+  todavía no se cobran. No trae los desactivados ni los vencidos. Un
+  descuento que no aparece ahí no se está cobrando.
+
+### Dónde aplica: por sucursal y canal (desde el 06/11/2026)
+
+Cada descuento elige en qué **sucursal** y en qué **canal** vale: la
+**tienda física** (POS) y/o la **web** de cada sucursal. Por ejemplo "solo
+tienda física de A", "solo web de B", "tienda de A + web de B" o todo.
+
+```
+POST /discounts/seasonal
+{
+  "description": "Invierno",
+  "value": 20,
+  "startDate": "2026-12-01T00:00:00.000Z",
+  "endDate": "2026-12-31T23:59:59.000Z",
+  "inStoreBranchIds": [1],      // tiendas físicas donde aplica
+  "onlineBranchIds": [1, 2]     // webs (sucursal elegida en la web) donde aplica
+}
+```
+
+- Las dos listas son opcionales. **Al crear**, una lista omitida = **todas
+  las tiendas** en ese canal. **Al editar**, una lista omitida = **no
+  cambia**; la que se manda **reemplaza** la anterior entera.
+- `[]` = en ninguna sucursal de ese canal. Las dos vacías = el descuento no
+  aplica en ningún lado.
+- Solo se aceptan sucursales tipo tienda: un id inexistente, la bodega
+  principal o una de solo facturación → `400` (`Un descuento solo aplica en
+  tiendas; estas sucursales no existen o no son tiendas: [..]`). Ids
+  repetidos → `400`.
+- Una **sucursal nueva no recibe** los descuentos existentes: hay que
+  agregarla a mano en cada descuento.
+- **Respuesta** de create/update/`GET /discounts`/`GET /discounts/:id`: el
+  descuento con `inStoreBranches` y `onlineBranches`, cada una
+  `[{ id, name }]` (ordenadas por id), para precargar el formulario.
+- `appliesOnline`/`appliesInStore` **están obsoletos**:
+  - En la respuesta siguen viniendo como **resumen**: `true` = aplica en ese
+    canal de **alguna** sucursal. No sirven para saber si aplica en una
+    sucursal concreta.
+  - En create/update todavía se aceptan, pero solo si no viene la lista del
+    mismo canal: `true` = todas las tiendas, `false` = ninguna. Dejen de
+    mandarlos.
+- Los descuentos que existían antes del cambio quedaron en **todas las
+  tiendas** de los canales que tenían marcados: los precios no cambiaron con
+  el deploy.
+- Al asignar un descuento a productos (`PUT /products/add-discounts`) no
+  cambia nada: el producto sigue teniendo **un** descuento. No se puede que el
+  mismo producto tenga 10% en A y 20% en B a la vez.
+- `GET /products` y `GET /products/:id` (admin) traen
+  `discount.branches`: `[{ discountId, branchId, channel }]` con `channel`
+  `in_store` | `online`.
+
+Qué sucursal se mira en cada caso:
+
+| Dónde | Sucursal | Canal |
+|---|---|---|
+| Venta POS / reprice `in_store` | la de la venta (`branchId`) | `in_store` |
+| Venta web / reprice `online` | la elegida en la web (`branchId`) | `online` |
+| Anticipo de un pedido entre sucursales | A, la tienda que pide y cobra | `in_store` |
+| Catálogo del POS (`GET /variants…?branchId=`) | esa sucursal | cualquiera de los dos (trae `discount.branches` para decidir) |
+| Catálogo web, `POST /cart`, `web-page/discounts` | `?branchId=` / `branchId` del body | `online` (el carrito: según `type`) |
 
 ## Banners
 

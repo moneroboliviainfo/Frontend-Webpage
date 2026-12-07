@@ -1,6 +1,10 @@
 import { API_URL } from '@/shared/config/env';
 import { parseInsufficientStockVariantIds } from './insufficientStock';
-import { getCart, saveCart, removeFromCart } from '@/shared/storage/cartStorage';
+import {
+  getCart,
+  saveCart,
+  removeFromCart,
+} from '@/shared/storage/cartStorage';
 import type { Cart, CartItem } from '@/types/cart';
 
 export interface CartApiRequest {
@@ -73,17 +77,23 @@ export interface RepriceErrorResponse {
 }
 
 /**
- * Create a cart on the backend with variant IDs and quantities
+ * Create a cart on the backend with variant IDs and quantities.
+ *
+ * `branchId` decides which discount the backend applies, now that a discount
+ * can be set per branch and per channel: without it the cart shows a discount
+ * that applies on *some* branch's web, and the price would then change at the
+ * reprice. `type` is always sent explicitly — its default is `in_store`.
  */
 export async function createBackendCart(
-  items: Array<{ variantId: number; quantity: number }>
+  items: Array<{ variantId: number; quantity: number }>,
+  branchId: number,
 ): Promise<CartApiResponse> {
   const response = await fetch(`${API_URL}cart?type=online`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ items }),
+    body: JSON.stringify({ items, branchId }),
   });
 
   if (!response.ok) {
@@ -122,7 +132,7 @@ export async function repriceCart(
  * Check if reprice response is an error
  */
 export function isRepriceError(
-  response: RepriceSuccessResponse | RepriceErrorResponse
+  response: RepriceSuccessResponse | RepriceErrorResponse,
 ): response is RepriceErrorResponse {
   return 'statusCode' in response && response.statusCode === 400;
 }
@@ -131,7 +141,7 @@ export function isRepriceError(
  * Update local cart with repriced values from backend
  */
 export function updateCartWithRepriceData(
-  repriceData: RepriceSuccessResponse
+  repriceData: RepriceSuccessResponse,
 ): void {
   const localCart = getCart();
   const updatedItems: CartItem[] = [];
@@ -139,7 +149,7 @@ export function updateCartWithRepriceData(
   // Update each item with backend-validated prices
   localCart.items.forEach((localItem) => {
     const repriceItem = repriceData.items.find(
-      (item) => item.variantId === localItem.variantId
+      (item) => item.variantId === localItem.variantId,
     );
 
     if (repriceItem) {
@@ -184,10 +194,10 @@ export function removeOutOfStockVariants(variantIds: number[]): CartItem[] {
  * Get items that are still in stock from local cart
  */
 export function getAvailableCartItems(
-  outOfStockVariantIds: number[]
+  outOfStockVariantIds: number[],
 ): CartItem[] {
   const localCart = getCart();
   return localCart.items.filter(
-    (item) => !outOfStockVariantIds.includes(item.variantId)
+    (item) => !outOfStockVariantIds.includes(item.variantId),
   );
 }

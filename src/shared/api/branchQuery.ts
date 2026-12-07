@@ -11,3 +11,16 @@
  */
 export const branchQuery = (branchId: number | null | undefined): string =>
   typeof branchId === 'number' && branchId > 0 ? `?branchId=${branchId}` : '';
+
+/**
+ * Appends the branch to a URL that may already carry a query string, picking
+ * `?` or `&` accordingly. Saves every caller from getting the separator right.
+ */
+export const withBranch = (
+  url: string,
+  branchId: number | null | undefined,
+): string => {
+  const query = branchQuery(branchId);
+  if (!query) return url;
+  return url + (url.includes('?') ? query.replace('?', '&') : query);
+};

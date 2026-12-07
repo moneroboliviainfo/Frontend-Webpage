@@ -813,7 +813,10 @@ const CheckoutPage: React.FC = () => {
         };
 
         // Step 1: Create cart in backend
-        const cartResponse = await createBackendCart(cartApiRequest.items);
+        const cartResponse = await createBackendCart(
+          cartApiRequest.items,
+          branchToValidate,
+        );
 
         // Step 2: Get repricing and validate stock in the chosen branch
         const repriceResponse = await repriceCart(

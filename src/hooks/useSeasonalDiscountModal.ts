@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { API_URL } from '@/shared/config/env';
+import { useAppSelector } from '@/store/hooks';
+import { selectBranchId, selectBranchStatus } from '@/store/branchSlice';
+import { branchQuery } from '@/shared/api/branchQuery';
 import { DISCOUNT_TYPE_SEASONAL } from '@/constants/discounts';
 import type { Discount } from '@/types/discount';
 import {
@@ -38,9 +41,15 @@ export const useSeasonalDiscountModal = () => {
   const [discount, setDiscount] = useState<Discount | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const [now, setNow] = useState<Date>(new Date());
+  const branchId = useAppSelector(selectBranchId);
+  const branchStatus = useAppSelector(selectBranchStatus);
 
   useEffect(() => {
     let isMounted = true;
+
+    // A discount now applies per branch and per channel, so without the
+    // branch we could advertise one this customer will not get.
+    if (branchStatus === 'idle' || branchStatus === 'loading') return;
 
     const fetchDiscounts = async () => {
       // Check if modal should be shown based on dismissal history
@@ -49,7 +58,9 @@ export const useSeasonalDiscountModal = () => {
       }
 
       try {
-        const response = await fetch(`${API_URL}web-page/discounts`);
+        const response = await fetch(
+          `${API_URL}web-page/discounts${branchQuery(branchId)}`,
+        );
         if (!response.ok) return;
 
         const data: unknown = await response.json();
@@ -74,7 +85,7 @@ export const useSeasonalDiscountModal = () => {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [branchId, branchStatus]);
 
   useEffect(() => {
     if (!isOpen || !discount) return;

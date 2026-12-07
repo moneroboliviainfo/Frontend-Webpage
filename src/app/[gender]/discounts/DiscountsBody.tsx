@@ -1,6 +1,9 @@
 'use client';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { API_URL } from '@/shared/config/env';
+import { useAppSelector } from '@/store/hooks';
+import { selectBranchId, selectBranchStatus } from '@/store/branchSlice';
+import { withBranch } from '@/shared/api/branchQuery';
 import ProductsGallery, { Product } from '@/components/ProductsGallery';
 import NewProductsNavBar from '../new/NewProductsNavBar';
 import LoadingMore from '@/components/LoadingMore/LoadingMore';
@@ -23,6 +26,9 @@ interface DiscountsResponse {
 }
 
 export default function DiscountsBody({ gender }: DiscountsBodyProps) {
+  const branchId = useAppSelector(selectBranchId);
+
+  const branchStatus = useAppSelector(selectBranchStatus);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -91,7 +97,10 @@ export default function DiscountsBody({ gender }: DiscountsBodyProps) {
         setError(null);
 
         const response = await fetch(
-          `${API_URL}web-page/products?discounts=true&page=${page}`,
+          withBranch(
+            `${API_URL}web-page/products?discounts=true&page=${page}`,
+            branchId,
+          ),
         );
         if (!response.ok)
           throw new Error(`Error ${response.status}: ${response.statusText}`);
@@ -146,16 +155,20 @@ export default function DiscountsBody({ gender }: DiscountsBodyProps) {
         pagesFetchingRef.current.delete(page);
       }
     },
-    [gender],
+    [gender, branchId],
   );
 
   useEffect(() => {
+    // Discounts apply per branch and channel, so asking before the branch
+    // resolves would advertise a price this customer may not get.
+    if (branchStatus === 'idle' || branchStatus === 'loading') return;
+
     setProducts([]);
     setCurrentPage(1);
     setHasNextPage(true);
     setIsLoadingPage(null);
     fetchProducts(1, false);
-  }, [gender]);
+  }, [gender, branchId, branchStatus, fetchProducts]);
 
   useEffect(() => {
     const handleScroll = () => {

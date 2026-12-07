@@ -3,7 +3,7 @@
 ## El modelo de stock
 
 No hay una columna "stock" en la variante. El stock es un **ledger**: cada
-movimiento (venta, ingreso, ajuste, traspaso, envío) es una fila en
+movimiento (venta, ingreso, ajuste, traspaso, reposición) es una fila en
 `transactions` con una `quantity` con signo (+ ingreso, − salida), una
 sucursal y una ubicación. El stock se calcula sumando.
 
@@ -46,8 +46,8 @@ Recorrido normal de una prenda nueva:
 
 ```
 POST /variants/addstock                        → depósito de la bodega principal
-POST /branch-transfers/central-dispatch        → en camino a la tienda
-   (o la tienda la pide: POST /branch-transfers/replenishments → la central la atiende, ver 15)
+POST /branch-transfers/replenishments        → en camino a la tienda
+   (o la tienda avisa: POST /branch-transfers/replenishment-requests → la central lo atiende, ver 15)
 POST /branch-transfers/receive/:id             → depósito de la tienda (o directo al piso con "location": "sales_floor")
 POST /stock-transfers (warehouse_to_floor)     → piso de la tienda (recién ahí se vende) — no hace falta si se recibió al piso
 ```
@@ -105,8 +105,21 @@ o un guion; como la talla, devuelve el color (o el producto) completo.
 
 En `/variants/products` la búsqueda filtra **productos**:
 buscar "rojo" trae el producto con todos sus colores, no solo el rojo. Solo
-lista productos con al menos un color. `discount` viene `null` si no está
-vigente.
+lista productos con al menos un color.
+
+**Descuento en los dos listados** (desde el 06/11/2026, descuentos por
+sucursal — ver [09](09-admin-catalog-crud.md) §Descuentos):
+- `product.discount` viene `null` si no está vigente (inactivo o fuera de
+  fechas) y, con `?branchId=`, también si no aplica en **ningún** canal de esa
+  sucursal.
+- Si viene, trae `branches: [{ discountId, branchId, channel }]` (`channel`
+  `in_store` | `online`). **En el POS mostralo solo si tiene
+  `{ branchId: <la del cajero>, channel: 'in_store' }`**: puede venir un
+  descuento que en esa sucursal solo vale en la web.
+- `appliesInStore`/`appliesOnline` están obsoletos (dicen "en alguna
+  sucursal"), no los uses para decidir.
+- El precio real lo da el reprice con la sucursal de la venta.
+- `GET /variants/:id` trae el descuento con sus `branches` sin filtrar.
 
 Con `limit=10` llegan 10 productos, que pueden ser 10 filas o 40 según
 cuántos colores tenga cada uno. Para reutilizar la tabla "una fila por color"
@@ -143,9 +156,9 @@ Las respuestas de listado/detalle traen, por variante:
   (`sent`);
 - `inTransitStock`: en camino hacia la sucursal;
 - `centralWarehouseStock`: en la bodega principal (ver abajo);
-- `pendingReplenishment` (sí/no): la sucursal ya la pidió a la bodega y la
-  central todavía no la atendió — en la vista general, alguna tienda la
-  pidió (ver [15](15-replenishments-and-transfer-stages.md) §2).
+- `pendingReplenishmentRequest` (sí/no): la sucursal ya avisó a la bodega que la
+  necesita y la central todavía no atendió el aviso — en la vista general,
+  alguna tienda avisó (ver [15](15-replenishments-and-transfer-stages.md) §2).
 
 Mostrá los que tu UI de inventario necesite; no asumas que
 `availableStock` es "todo lo que hay". Con `?branchId=<bodega>`,
@@ -170,7 +183,7 @@ sumes al stock de X; con `X = bodega` es el mismo número que
 | `warehouseStock` | depósitos de las **tiendas** (sin la bodega principal) | depósito de X (si X es la bodega: su stock) |
 | `centralWarehouseStock` | **solo** la bodega principal | **igual**: la bodega principal (no depende de X) |
 | `inTransitStock` | en camino hacia cualquier sucursal (tiendas y, por devoluciones, la bodega) | en camino hacia X (bodega: devoluciones de las tiendas) |
-| `pendingReplenishment` | alguna tienda la pidió y la central no la atendió | X la pidió y la central no la atendió |
+| `pendingReplenishmentRequest` | alguna tienda avisó y la central no atendió el aviso | X avisó y la central no atendió el aviso |
 
 ### Conteo físico (inventario de una tienda)
 
@@ -207,9 +220,15 @@ GET /variants/branch-stock/product-color/:id?branchId= (A,S,M,C) → ídem, toda
 
 **Kardex** — cada fila trae: `quantity`, `location`, `type`, `user` (nombre
 de quién lo hizo — en una `venta`, quien creó la orden en tienda; `null` en
-ventas web y acciones del sistema), `orderId`, `stockTransferId`, `branchTransferId`,
+ventas web y acciones del sistema), `orderId`, `saleId`, `stockTransferId`, `branchTransferId`,
 `counterpartBranch` (`{ id, name }`, la otra sucursal de un traslado),
 `reason`.
+
+En una `venta`, **mostrá `saleId`** (el número de la venta), no `orderId`: si
+la venta se editó, la fila es de la réplica (`orderId` 120) y su número es el
+de la original (`saleId` 100). Después de una edición, la salida de la venta
+aparece con la **fecha de la edición**: la versión vieja devuelve su stock y la
+réplica lo vuelve a descontar al confirmarse ([19](19-payment-step-and-sale-edits.md) §6.8).
 
 | `type` | Qué es |
 |---|---|
@@ -217,13 +236,13 @@ ventas web y acciones del sistema), `orderId`, `stockTransferId`, `branchTransfe
 | `venta` | venta confirmada |
 | `ajuste` | baja (cantidad negativa) o ajuste positivo (positiva), con `reason` |
 | `traspaso` | depósito ↔ piso dentro de la tienda |
-| `envio_bodega`, `salida_pedido`, `devolucion_bodega`, `envio_anulado`, `pedido_anulado`, `devolucion_anulada`, `recepcion`, `aparecio_en_destino`, `aparecio_en_origen` | traslados entre sucursales (ver [11 §8](11-central-warehouse-and-branch-transfers.md)) |
+| `reposicion_bodega`, `salida_pedido`, `devolucion_bodega`, `reposicion_anulada`, `pedido_anulado`, `devolucion_anulada`, `recepcion`, `aparecio_en_destino`, `aparecio_en_origen` | traslados entre sucursales (ver [11 §8](11-central-warehouse-and-branch-transfers.md)) |
 
 **Disponibilidad por sucursal** (`branch-stock`) — una fila por tienda
 activa (sin la bodega, **incluida la propia**): `salesFloor`, `warehouse`,
 `reserved`, `heldForRequests`, `availableToRequest` (lo que se le puede pedir
-a esa tienda), `inTransit` y `pendingReplenishment` (esa tienda pidió la
-variante a la bodega y la central no la atendió). Es lo que usa el POS para
+a esa tienda), `inTransit` y `pendingReplenishmentRequest` (esa tienda avisó a la
+bodega que necesita la variante y la central no atendió el aviso). Es lo que usa el POS para
 "buscar en otras sucursales".
 
 `?branchId=` (opcional) filtra a una sola tienda: misma lista, con un solo
@@ -259,7 +278,7 @@ POST /variants/positive-adjustment?branchId=<tienda>        (ADMIN, SUPERVISOR)
 → sobrante de un conteo en una tienda. note obligatoria. Con la bodega → 403.
 ```
 - El **MANAGER ya no ingresa stock** (`addstock` → `403`): le llega por
-  envíos desde la bodega.
+  reposiciones desde la bodega.
 - `branchId` **no va en el body** — se resuelve solo (sucursal del manager, o
   `?branchId=` si sos ADMIN/SUPERVISOR).
 
@@ -278,7 +297,7 @@ GET  /variants/import-stock/template
   "Sin categoría" al final), un título por producto ("#12 · Polera básica") y
   sus variantes por color y talla (XXS…XXL; las numéricas al final), con una
   fila vacía entre productos. Franjas y títulos no tienen ID: se ignoran al subir
-  "Stock bodega principal" = depósito físico de la central (igual que en la plantilla de envío)
+  "Stock bodega principal" = depósito físico de la central (igual que en la plantilla de reposición)
 
 POST /variants/import-stock?dryRun=true|false     multipart/form-data, campo "file" (.xlsx, máx. 5 MB)
 ```
@@ -324,7 +343,7 @@ Errores (`400`):
 | Filas con errores | `{ "statusCode": 400, "message": "El archivo tiene errores: no se ingresó nada", "errors": [{ "row": 5, "message": "Falta el ID de variante" }, { "row": 7, "message": "Cantidad inválida: \"1.5\" (debe ser un número entero positivo)" }, { "row": 9, "message": "La variante 999 no existe" }] }` |
 | Sin archivo | `Falta el archivo Excel (campo "file")` |
 | No es un `.xlsx` | `El archivo no es un Excel (.xlsx) válido` |
-| Faltan los encabezados | `La planilla debe tener un encabezado con las columnas "ID variante" y "Cantidad a ingresar" (usa la plantilla correspondiente)` (también si se sube acá una plantilla de envío) |
+| Faltan los encabezados | `La planilla debe tener un encabezado con las columnas "ID variante" y "Cantidad a ingresar" (usa la plantilla correspondiente)` (también si se sube acá una plantilla de reposición) |
 | Ninguna cantidad | `El archivo no tiene cantidades para ingresar` |
 | `dryRun` distinto de `true`/`false` | `400` de validación (`dryRun must be a boolean value`) |
 
@@ -360,10 +379,10 @@ GET /stock-transfers?limit=&page=&branchId=(solo ADMIN/SUPERVISOR)
 ```
 GET /variants/dashboard/bestsellers?branchId=
 GET /variants/dashboard/lowStock?branchId=        (sobre el TOTAL, depósito+piso; acepta la bodega)
-GET /variants/export/exel?branchId=               (Excel, stock vendible; en la bodega, su depósito)
+GET /variants/export/exel                         (Excel, inventario general: depósito+piso de TODAS las tiendas, sin la bodega; ignora branchId)
 GET /variants/export/stock-critico?branchId=      (Excel, sobre el TOTAL; acepta la bodega)
 GET /variants/export/transactions/exel?branchId=  (Excel, kardex completo con usuario y ubicación; acepta la bodega)
-GET /variants/export/total-sales/exel?branchId=
+GET /variants/export/total-sales/exel?branchId=  (Excel, unidades vendidas por producto/color/talla: las mismas ventas que el Excel de ventas — sin canceladas, sin cobrar ni vencidas)
 ```
 Estos devuelven un archivo (`Content-Disposition: attachment`), no JSON —
 si tu frontend los consume, es para disparar una descarga, no para pintar
