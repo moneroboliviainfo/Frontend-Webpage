@@ -24,9 +24,7 @@ function GiftCardConfirmedContent() {
   const searchParams = useSearchParams();
   const giftCardId = searchParams.get('giftCardId');
   const paymentStatus = searchParams.get('paymentStatus') as
-    | PaymentIssue
-    | 'confirmed'
-    | null;
+    PaymentIssue | 'confirmed' | null;
 
   const [giftCard, setGiftCard] = useState<GiftCard | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -51,7 +49,9 @@ function GiftCardConfirmedContent() {
       .catch((err) => {
         console.error('Error loading gift card:', err);
         if (mounted) {
-          setError('No pudimos cargar tu gift card. Contáctanos si ya pagaste.');
+          setError(
+            'No pudimos cargar tu gift card. Contáctanos si ya pagaste.',
+          );
         }
       })
       .finally(() => {
@@ -69,7 +69,10 @@ function GiftCardConfirmedContent() {
     const rejected = issue === 'rejected';
     return (
       <Shell>
-        <div style={{ fontSize: '3rem', marginBottom: '1rem' }} aria-hidden="true">
+        <div
+          style={{ fontSize: '3rem', marginBottom: '1rem' }}
+          aria-hidden="true"
+        >
           {rejected ? '❌' : '⚠️'}
         </div>
         <h1
@@ -123,7 +126,10 @@ function GiftCardConfirmedContent() {
   if (error || !giftCard) {
     return (
       <Shell>
-        <div style={{ fontSize: '3rem', marginBottom: '1rem' }} aria-hidden="true">
+        <div
+          style={{ fontSize: '3rem', marginBottom: '1rem' }}
+          aria-hidden="true"
+        >
           ⚠️
         </div>
         <h1
@@ -179,7 +185,13 @@ function GiftCardConfirmedContent() {
           >
             {giftCard.code}
           </p>
-          <p style={{ color: '#6b7280', fontSize: '0.875rem', marginTop: '0.5rem' }}>
+          <p
+            style={{
+              color: '#6b7280',
+              fontSize: '0.875rem',
+              marginTop: '0.5rem',
+            }}
+          >
             Saldo: Bs. {giftCard.available}
           </p>
         </div>
@@ -222,7 +234,10 @@ const Shell: React.FC<{ children: React.ReactNode }> = ({ children }) => (
       className="flex items-center justify-center"
       style={{ minHeight: 'calc(100vh - var(--nav-height, 60px))' }}
     >
-      <div className="text-center" style={{ maxWidth: '32rem', padding: '1.5rem' }}>
+      <div
+        className="text-center"
+        style={{ maxWidth: '32rem', padding: '1.5rem' }}
+      >
         {children}
       </div>
     </div>

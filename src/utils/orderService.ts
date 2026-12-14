@@ -59,6 +59,61 @@ export const cancelOrder = (orderId: number): Promise<ClientOrder> =>
     errorMessage: 'No pudimos cancelar el pedido',
   });
 
+export interface UpdateOrderPaymentRequest {
+  method: 'qr' | 'card_online';
+  /**
+   * Omitting this **removes** any gift card already applied: each call
+   * replaces the whole payment rather than adding to it.
+   *
+   * `code` takes the code itself, the card's link, or its token — so a
+   * customer arriving from their card's page never has to type anything.
+   */
+  giftCard?: { code: string; amount?: number };
+}
+
+export interface UpdateOrderPaymentResponse {
+  id: number;
+  status: string;
+  /** Unchanged by the gift card: the invoice still goes out for the total. */
+  totalPrice: string;
+  shipment_price: string;
+  giftCardApplied: string;
+  /** The part of `giftCardApplied` that was bonus, for display only. */
+  giftCardBonus: string;
+  /** What is left to collect by each means; only one is ever non-zero. */
+  qrPaid: string;
+  cardPaid: string;
+  payment_type: string;
+  paymentMethods: string[];
+  expiresAt: string;
+  nextStep: 'qr' | 'card' | 'done';
+  /**
+   * QR codes this call voided at the bank because the amount changed. Stop
+   * showing them — they will not be paid.
+   */
+  voidedQrIds: number[];
+}
+
+/**
+ * Applies or removes a gift card and picks how the rest gets paid.
+ *
+ * **Only while the order is still on QR.** Choosing `card_online` is
+ * one-way — Cybersource cannot un-sign a charge — so afterwards this answers
+ * `409`. That is why the code has to be asked for *before* the customer moves
+ * to card, and why an order created straight as `card_online` can never use a
+ * gift card at all.
+ */
+export const updateOrderPayment = (
+  orderId: number,
+  body: UpdateOrderPaymentRequest,
+): Promise<UpdateOrderPaymentResponse> =>
+  apiFetch<UpdateOrderPaymentResponse>(`web-page/orders/${orderId}/payment`, {
+    method: 'PUT',
+    body,
+    auth: true,
+    errorMessage: 'No pudimos actualizar el pago',
+  });
+
 export const createOrder = (
   orderData: CreateOrderRequest,
 ): Promise<CreateOrderResponse> =>

@@ -1,6 +1,12 @@
 'use client';
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import React, {
+  Suspense,
+  useState,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import CheckoutCostSummary from './CheckoutCostSummary';
 import OrderConfirmationModal from './OrderConfirmationModal';
 import DesktopCartSummary from './DesktopCartSummary';
@@ -58,7 +64,14 @@ import {
   getAvailableCartItems,
 } from '@/utils/checkoutCart';
 import { getFedexRates, buildFedexRecipient } from '@/utils/shippingRates';
-import { confirmOrder } from '@/utils/confirmOrder';
+import GiftCardRejectedNotice from './GiftCardRejectedNotice';
+import AppliedGiftCardSummary from './AppliedGiftCardSummary';
+import {
+  confirmOrder,
+  resumeOrderPayment,
+  type ConfirmOrderResult,
+  type AppliedGiftCard,
+} from '@/utils/confirmOrder';
 import {
   isGuestEmail,
   isSessionExpired,
@@ -433,6 +446,7 @@ const REGION_CODES: Record<string, { code: string; name: string }[]> = {
 };
 const CheckoutPage: React.FC = () => {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const client = useAppSelector(selectClient);
   const branchStatus = useAppSelector(selectBranchStatus);
@@ -456,6 +470,31 @@ const CheckoutPage: React.FC = () => {
   const [selectedDeliveryMethod, setSelectedDeliveryMethod] = useState('');
   const [selectedPaymentMethod, setSelectedPaymentMethod] =
     useState<PaymentMethodId | null>(null);
+  /**
+   * Collected before the method is chosen: once the order moves to card the
+   * backend will not apply a gift card any more.
+   *
+   * Seeded from `?giftCard=<token>`, which is how the "Usar en la tienda
+   * online" button on a card's own page hands it over — the customer then
+   * types nothing, and the backend takes the token just like a code. Read as
+   * the initial state rather than in an effect so the server and the first
+   * client render agree.
+   */
+  const [giftCardCode, setGiftCardCode] = useState(
+    () => searchParams.get('giftCard') ?? '',
+  );
+  /**
+   * An order that exists but whose gift card was refused. Kept so a retry
+   * acts on *this* order instead of creating a second one holding the same
+   * garments.
+   */
+  const [giftCardRejection, setGiftCardRejection] = useState<{
+    orderId: number;
+    message: string;
+  } | null>(null);
+  /** What a gift card covered, for the QR and card screens to show. */
+  const [appliedGiftCard, setAppliedGiftCard] =
+    useState<AppliedGiftCard | null>(null);
   const [modalType, setModalType] = useState<'countryCode' | 'country'>(
     'countryCode',
   );
@@ -1322,8 +1361,118 @@ const CheckoutPage: React.FC = () => {
     }
   };
 
+  /**
+   * Renders whatever the order flow came back with.
+   *
+   * Shared by the first attempt and by a retry after a refused gift card, so
+   * the two can never drift — the same mistake this file already made once
+   * with the mobile sheet.
+   */
+  const handleConfirmResult = async (result: ConfirmOrderResult) => {
+    switch (result.status) {
+      case 'card':
+        setGiftCardRejection(null);
+        setAppliedGiftCard(result.giftCard ?? null);
+        setCreatedOrderId(result.orderId);
+        setCybersourceOrderId(result.orderId);
+        setCardBilling(result.billing);
+        setShowDesktopCardModal(true);
+        break;
+
+      case 'qr':
+        setGiftCardRejection(null);
+        setAppliedGiftCard(result.giftCard ?? null);
+        setCreatedOrderId(result.orderId);
+        setQrImageBase64(result.qr);
+        setQrGloss(result.gloss);
+        setShowDesktopQRModal(true);
+        break;
+
+      case 'paid':
+        // The gift card covered everything: there is nothing left to collect,
+        // so skip the payment screens entirely.
+        setGiftCardRejection(null);
+        setAppliedGiftCard(result.giftCard);
+        clearCart();
+        router.push(`/w/checkout/order-confirmed?orderId=${result.orderId}`);
+        break;
+
+      case 'gift-card-rejected':
+        // The order is fine and already holding stock; only the code failed.
+        setGiftCardRejection({
+          orderId: result.orderId,
+          message: result.message,
+        });
+        setCreatedOrderId(result.orderId);
+        break;
+
+      case 'out-of-stock': {
+        // Reuse the modal the cart validation already shows, so the customer
+        // can drop those garments and keep going.
+        const outOfStock = getCart().items.filter((item) =>
+          result.variantIds.includes(item.variantId),
+        );
+        const stillAvailable = getAvailableCartItems(result.variantIds);
+        setOutOfStockItems(outOfStock);
+        setAvailableItems(stillAvailable);
+        setHasRemainingItems(stillAvailable.length > 0);
+        setShowInsufficientStockModal(true);
+        break;
+      }
+
+      case 'session-expired':
+        await handleSessionExpired();
+        break;
+
+      case 'blocked':
+      case 'error':
+        setOrderError(result.message);
+        break;
+
+      default: {
+        // Keeps this switch honest: a new ConfirmOrderResult variant fails to
+        // compile here instead of falling through silently.
+        const unhandled: never = result;
+        throw new Error(`Unhandled confirm order result: ${unhandled}`);
+      }
+    }
+  };
+
+  /**
+   * Retries the payment step on the order that already exists — with a
+   * corrected code, or with none at all when `keepGiftCard` is false.
+   */
+  const handleRetryGiftCard = async (keepGiftCard: boolean) => {
+    const rejection = giftCardRejection;
+    if (!rejection) return;
+
+    setIsCreatingOrder(true);
+    setOrderError('');
+    try {
+      const result = await resumeOrderPayment({
+        orderId: rejection.orderId,
+        paymentMethod: selectedPaymentMethod === 'card' ? 'card' : 'qr',
+        giftCardCode: keepGiftCard ? giftCardCode : undefined,
+        formData,
+        selectedCountry,
+        isLoggedIn: !!client && !isGuestUser,
+      });
+      if (!keepGiftCard) setGiftCardCode('');
+      await handleConfirmResult(result);
+    } finally {
+      setIsCreatingOrder(false);
+    }
+  };
+
   const handleConfirmOrder = async () => {
     if (!hasAcceptedTerms) return;
+
+    // A refused code left an order behind: act on that one, never create a
+    // second reservation for the same garments.
+    if (giftCardRejection) {
+      await handleRetryGiftCard(giftCardCode.trim().length > 0);
+      return;
+    }
 
     setIsCreatingOrder(true);
     setOrderError('');
@@ -1341,53 +1490,9 @@ const CheckoutPage: React.FC = () => {
         selectedFedexService,
         selectedCountry,
         isLoggedIn: !!client && !isGuestUser,
+        giftCardCode,
       });
-
-      switch (result.status) {
-        case 'card':
-          setCreatedOrderId(result.orderId);
-          setCybersourceOrderId(result.orderId);
-          setCardBilling(result.billing);
-          setShowDesktopCardModal(true);
-          break;
-
-        case 'qr':
-          setCreatedOrderId(result.orderId);
-          setQrImageBase64(result.qr);
-          setQrGloss(result.gloss);
-          setShowDesktopQRModal(true);
-          break;
-
-        case 'out-of-stock': {
-          // Reuse the modal the cart validation already shows, so the customer
-          // can drop those garments and keep going.
-          const outOfStock = getCart().items.filter((item) =>
-            result.variantIds.includes(item.variantId),
-          );
-          const stillAvailable = getAvailableCartItems(result.variantIds);
-          setOutOfStockItems(outOfStock);
-          setAvailableItems(stillAvailable);
-          setHasRemainingItems(stillAvailable.length > 0);
-          setShowInsufficientStockModal(true);
-          break;
-        }
-
-        case 'session-expired':
-          await handleSessionExpired();
-          break;
-
-        case 'blocked':
-        case 'error':
-          setOrderError(result.message);
-          break;
-
-        default: {
-          // Keeps this switch honest: a new ConfirmOrderResult variant fails to
-          // compile here instead of falling through silently.
-          const unhandled: never = result;
-          throw new Error(`Unhandled confirm order result: ${unhandled}`);
-        }
-      }
+      await handleConfirmResult(result);
     } finally {
       setIsCreatingOrder(false);
     }
@@ -2290,6 +2395,8 @@ const CheckoutPage: React.FC = () => {
                           onSelect={handlePaymentMethodSelect}
                           isMobile={false}
                           isFedexShipment={!!selectedFedexService}
+                          giftCardCode={giftCardCode}
+                          onGiftCardCodeChange={setGiftCardCode}
                         />
 
                         {/* Back Button */}
@@ -2357,6 +2464,23 @@ const CheckoutPage: React.FC = () => {
                           onTermsChange={setHasAcceptedTerms}
                           isCreatingOrder={isCreatingOrder}
                           orderError={orderError}
+                          notice={
+                            <>
+                              <AppliedGiftCardSummary
+                                giftCard={appliedGiftCard}
+                              />
+                              {giftCardRejection && (
+                                <GiftCardRejectedNotice
+                                  message={giftCardRejection.message}
+                                  isBusy={isCreatingOrder}
+                                  onRetry={() => handleRetryGiftCard(true)}
+                                  onContinueWithout={() =>
+                                    handleRetryGiftCard(false)
+                                  }
+                                />
+                              )}
+                            </>
+                          }
                         />
                       </div>
                     </>
@@ -3185,6 +3309,8 @@ const CheckoutPage: React.FC = () => {
                   onSelect={handlePaymentMethodSelect}
                   isMobile={true}
                   isFedexShipment={!!selectedFedexService}
+                  giftCardCode={giftCardCode}
+                  onGiftCardCodeChange={setGiftCardCode}
                 />
               </div>
 
@@ -3216,6 +3342,7 @@ const CheckoutPage: React.FC = () => {
             formData={formData}
             paymentMethod={selectedPaymentMethod ?? 'qr'}
             onSessionExpired={handleSessionExpired}
+            giftCardCode={giftCardCode}
           />
 
           {/* Desktop QR Payment Modal */}
@@ -3245,4 +3372,14 @@ const CheckoutPage: React.FC = () => {
   );
 };
 
-export default CheckoutPage;
+/**
+ * `useSearchParams` needs a Suspense boundary above it, or the whole route is
+ * forced out of static rendering.
+ */
+const CheckoutPageWithParams: React.FC = () => (
+  <Suspense fallback={null}>
+    <CheckoutPage />
+  </Suspense>
+);
+
+export default CheckoutPageWithParams;

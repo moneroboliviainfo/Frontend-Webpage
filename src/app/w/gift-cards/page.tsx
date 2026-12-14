@@ -20,17 +20,25 @@ import {
 } from '@/shared/auth/guestSession';
 import { completeLoginWithToken } from '@/services/sessionService';
 import { AuthStorage } from '@/shared/storage/authStorage';
-import { formatBs } from '@/shared/lib/formatCurrency';
 import { buildCybersourceBilling } from '@/utils/cybersourcePayment';
 import {
   getGiftCardConfig,
   buyGiftCard,
   generateGiftCardQR,
   cancelGiftCard,
+  isFreeAmountType,
   type GiftCardConfig,
   type GiftCard,
+  type GiftCardType,
 } from '@/services/giftCardService';
+import { formatBs } from '@/shared/lib/formatCurrency';
 import { BOLIVIA_STATE_CODES } from '@/constants/cybersource';
+import GiftCardTypePicker from './GiftCardTypePicker';
+
+/** Backend caps, enforced here so a long note is not a round trip to a 400. */
+const MAX_RECIPIENT_NAME = 60;
+const MAX_SENDER_NAME = 60;
+const MAX_MESSAGE = 150;
 
 const DEPARTAMENTOS = Object.keys(BOLIVIA_STATE_CODES).filter(
   (d) => d !== 'El Beni', // duplicate of "Beni" in the state-code table
@@ -39,6 +47,9 @@ const DEPARTAMENTOS = Object.keys(BOLIVIA_STATE_CODES).filter(
 type PaymentMethod = 'qr' | 'card_online';
 
 interface FormState {
+  /** Empty string = nothing picked yet; the backend requires a type. */
+  typeId: string;
+  /** Only meaningful for a free-amount type. */
   amount: string;
   paymentMethod: PaymentMethod;
   ci: string;
@@ -46,6 +57,10 @@ interface FormState {
   email: string;
   phone: string;
   complemento: string;
+  // Optional personalisation: printed on the card image and in the email.
+  recipientName: string;
+  senderName: string;
+  message: string;
   // Only collected for card: Cybersource needs a full billing address, the
   // same as the order checkout, even though the gift card itself does not.
   departamento: string;
@@ -55,6 +70,7 @@ interface FormState {
 }
 
 const INITIAL_FORM: FormState = {
+  typeId: '',
   amount: '',
   paymentMethod: 'qr',
   ci: '',
@@ -62,6 +78,9 @@ const INITIAL_FORM: FormState = {
   email: '',
   phone: '',
   complemento: '',
+  recipientName: '',
+  senderName: '',
+  message: '',
   departamento: 'Chuquisaca',
   ciudad: '',
   direccion: '',
@@ -89,9 +108,9 @@ export default function GiftCardsPurchasePage() {
   const [isGuestLoading, setIsGuestLoading] = useState(false);
 
   const [form, setForm] = useState<FormState>(INITIAL_FORM);
-  const [errors, setErrors] = useState<Partial<Record<keyof FormState, string>>>(
-    {},
-  );
+  const [errors, setErrors] = useState<
+    Partial<Record<keyof FormState, string>>
+  >({});
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -103,6 +122,21 @@ export default function GiftCardsPurchasePage() {
   const [showCardModal, setShowCardModal] = useState(false);
 
   const isGuestUser = isGuestEmail(client?.email);
+
+  // Derived rather than stored: the config is the only source of truth for the
+  // catalog, and a stored copy would go stale if it reloaded.
+  const selectedType: GiftCardType | null =
+    config?.types.find((t) => String(t.id) === form.typeId) ?? null;
+
+  /**
+   * Switching type clears the amount: carrying a figure typed for one type
+   * over to another would silently send a number outside the new type's range,
+   * or send one at all to a fixed type (a `400`).
+   */
+  const handleSelectType = (type: GiftCardType) => {
+    setForm((prev) => ({ ...prev, typeId: String(type.id), amount: '' }));
+    setErrors((prev) => ({ ...prev, typeId: undefined, amount: undefined }));
+  };
 
   useEffect(() => {
     let mounted = true;
@@ -161,13 +195,24 @@ export default function GiftCardsPurchasePage() {
 
   const validate = (): boolean => {
     const newErrors: Partial<Record<keyof FormState, string>> = {};
-    const amountNumber = Number(form.amount);
-    const minAmount = config ? Number(config.minAmount) : 0;
 
-    if (!form.amount || Number.isNaN(amountNumber) || amountNumber <= 0) {
-      newErrors.amount = 'Ingresa un monto válido';
-    } else if (config && amountNumber < minAmount) {
-      newErrors.amount = `El monto mínimo es ${formatBs(minAmount, 2)}`;
+    // A fixed type carries its own figure, so `amount` is only validated — and
+    // only sent — for a free-amount one.
+    if (!selectedType) {
+      newErrors.typeId = 'Elige una gift card';
+    } else if (isFreeAmountType(selectedType)) {
+      const amountNumber = Number(form.amount);
+      const min = Number(selectedType.minAmount ?? 0);
+      const max =
+        selectedType.maxAmount === null ? null : Number(selectedType.maxAmount);
+
+      if (!form.amount || Number.isNaN(amountNumber) || amountNumber <= 0) {
+        newErrors.amount = 'Ingresa un monto válido';
+      } else if (min > 0 && amountNumber < min) {
+        newErrors.amount = `El monto mínimo es ${formatBs(min, 2)}`;
+      } else if (max !== null && amountNumber > max) {
+        newErrors.amount = `El monto máximo es ${formatBs(max, 2)}`;
+      }
     }
 
     if (!form.ci.trim()) newErrors.ci = 'El CI es obligatorio';
@@ -204,6 +249,7 @@ export default function GiftCardsPurchasePage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validate()) return;
+    if (!selectedType) return;
     if (!selectedBranch) {
       setSubmitError(
         'No pudimos identificar la tienda. Recarga la página e intenta de nuevo.',
@@ -216,11 +262,18 @@ export default function GiftCardsPurchasePage() {
 
     try {
       const giftCard = await buyGiftCard({
-        amount: Number(form.amount),
+        typeId: selectedType.id,
+        // Omitted entirely for a fixed type: sending it there is a 400.
+        ...(isFreeAmountType(selectedType)
+          ? { amount: Number(form.amount) }
+          : {}),
         branchId: selectedBranch.id,
         payment_type: form.paymentMethod,
         billing: buildBilling(),
         email: form.email.trim() || undefined,
+        recipientName: form.recipientName.trim() || undefined,
+        senderName: form.senderName.trim() || undefined,
+        message: form.message.trim() || undefined,
       });
 
       setPendingCard(giftCard);
@@ -343,7 +396,9 @@ export default function GiftCardsPurchasePage() {
     );
   }
 
-  if (!config.enabled) {
+  // Enabled but with nothing to sell: the admin has not published a type for
+  // the web yet. Hitting the form would only produce a 400 on `typeId`.
+  if (!config.enabled || config.types.length === 0) {
     return (
       <div className="min-h-screen bg-white">
         <NavBar dynamicTransparent={false} />
@@ -420,10 +475,7 @@ export default function GiftCardsPurchasePage() {
     >
       <NavBar dynamicTransparent={false} />
 
-      <div
-        className="flex justify-center"
-        style={{ padding: '2rem 1rem' }}
-      >
+      <div className="flex justify-center" style={{ padding: '2rem 1rem' }}>
         <form
           onSubmit={handleSubmit}
           style={{ maxWidth: '32rem', width: '100%' }}
@@ -443,7 +495,102 @@ export default function GiftCardsPurchasePage() {
               : ', sin vencimiento.'}
           </p>
 
-          <div style={{ marginBottom: '1rem' }}>
+          <GiftCardTypePicker
+            types={config.types}
+            selectedId={selectedType?.id ?? null}
+            onSelect={handleSelectType}
+            amount={form.amount}
+            onAmountChange={(value) => {
+              setForm((prev) => ({ ...prev, amount: value }));
+              setErrors((prev) => ({ ...prev, amount: undefined }));
+            }}
+            typeError={errors.typeId}
+            amountError={errors.amount}
+          />
+
+          {/* Optional, and kept visually quieter than the required fields: a
+              buyer treating it as a gift fills these, everyone else skips
+              past. The backend prints them on the card image and the email. */}
+          <div style={{ marginBottom: '1.25rem' }}>
+            <p
+              style={{
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                marginBottom: '0.125rem',
+              }}
+            >
+              ¿Es un regalo? (opcional)
+            </p>
+            <p
+              style={{
+                fontSize: '0.8rem',
+                color: '#6b7280',
+                marginBottom: '0.625rem',
+              }}
+            >
+              Se imprime en la tarjeta y en el correo.
+            </p>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '0.75rem',
+                marginBottom: '0.75rem',
+              }}
+            >
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.375rem',
+                  }}
+                >
+                  Para
+                </label>
+                <input
+                  type="text"
+                  value={form.recipientName}
+                  onChange={updateField('recipientName')}
+                  maxLength={MAX_RECIPIENT_NAME}
+                  placeholder="María"
+                  style={{
+                    width: '100%',
+                    padding: '0.625rem 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid #d1d5db',
+                  }}
+                />
+              </div>
+              <div>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.375rem',
+                  }}
+                >
+                  De parte de
+                </label>
+                <input
+                  type="text"
+                  value={form.senderName}
+                  onChange={updateField('senderName')}
+                  maxLength={MAX_SENDER_NAME}
+                  placeholder="Juan"
+                  style={{
+                    width: '100%',
+                    padding: '0.625rem 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid #d1d5db',
+                  }}
+                />
+              </div>
+            </div>
+
             <label
               style={{
                 display: 'block',
@@ -452,27 +599,33 @@ export default function GiftCardsPurchasePage() {
                 marginBottom: '0.375rem',
               }}
             >
-              Monto (mínimo {formatBs(config.minAmount, 2)})
+              Mensaje
             </label>
-            <input
-              type="number"
-              min={config.minAmount}
-              step="0.01"
-              value={form.amount}
-              onChange={updateField('amount')}
-              placeholder={config.minAmount}
+            <textarea
+              value={form.message}
+              onChange={updateField('message')}
+              maxLength={MAX_MESSAGE}
+              rows={3}
+              placeholder="¡Feliz Navidad!"
               style={{
                 width: '100%',
                 padding: '0.625rem 0.75rem',
                 borderRadius: '0.5rem',
-                border: `1px solid ${errors.amount ? '#dc2626' : '#d1d5db'}`,
+                border: '1px solid #d1d5db',
+                resize: 'vertical',
+                fontFamily: 'inherit',
               }}
             />
-            {errors.amount && (
-              <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
-                {errors.amount}
-              </p>
-            )}
+            <p
+              style={{
+                fontSize: '0.75rem',
+                color: '#9ca3af',
+                textAlign: 'right',
+                marginTop: '0.25rem',
+              }}
+            >
+              {form.message.length}/{MAX_MESSAGE}
+            </p>
           </div>
 
           <div style={{ marginBottom: '1.25rem' }}>
@@ -546,7 +699,13 @@ export default function GiftCardsPurchasePage() {
                 }}
               />
               {errors.ci && (
-                <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                <p
+                  style={{
+                    color: '#dc2626',
+                    fontSize: '0.8rem',
+                    marginTop: '0.25rem',
+                  }}
+                >
                   {errors.ci}
                 </p>
               )}
@@ -574,7 +733,13 @@ export default function GiftCardsPurchasePage() {
                 }}
               />
               {errors.name && (
-                <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                <p
+                  style={{
+                    color: '#dc2626',
+                    fontSize: '0.8rem',
+                    marginTop: '0.25rem',
+                  }}
+                >
                   {errors.name}
                 </p>
               )}
@@ -590,7 +755,12 @@ export default function GiftCardsPurchasePage() {
                 marginBottom: '0.375rem',
               }}
             >
-              Correo {isGuestUser ? '(recibirás el código aquí)' : ''}
+              Correo{' '}
+              {form.recipientName.trim()
+                ? '(a dónde enviamos la tarjeta)'
+                : isGuestUser
+                  ? '(recibirás la tarjeta aquí)'
+                  : ''}
             </label>
             <input
               type="email"
@@ -604,7 +774,13 @@ export default function GiftCardsPurchasePage() {
               }}
             />
             {errors.email && (
-              <p style={{ color: '#dc2626', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+              <p
+                style={{
+                  color: '#dc2626',
+                  fontSize: '0.8rem',
+                  marginTop: '0.25rem',
+                }}
+              >
                 {errors.email}
               </p>
             )}
@@ -615,7 +791,8 @@ export default function GiftCardsPurchasePage() {
               display: 'grid',
               gridTemplateColumns: '1fr 1fr',
               gap: '0.75rem',
-              marginBottom: form.paymentMethod === 'card_online' ? '0.75rem' : '1.5rem',
+              marginBottom:
+                form.paymentMethod === 'card_online' ? '0.75rem' : '1.5rem',
             }}
           >
             <div>

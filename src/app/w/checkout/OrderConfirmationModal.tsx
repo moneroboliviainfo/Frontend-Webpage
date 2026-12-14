@@ -21,7 +21,14 @@ import {
 } from '@/store/checkoutSlice';
 import { getCart } from '@/shared/storage/cartStorage';
 import { describeOutOfStockItems } from '@/utils/insufficientStock';
-import { confirmOrder } from '@/utils/confirmOrder';
+import GiftCardRejectedNotice from './GiftCardRejectedNotice';
+import AppliedGiftCardSummary from './AppliedGiftCardSummary';
+import {
+  confirmOrder,
+  resumeOrderPayment,
+  type ConfirmOrderResult,
+  type AppliedGiftCard,
+} from '@/utils/confirmOrder';
 import { saveGuestOrderAccess } from '@/shared/storage/guestOrderAccess';
 import { type CybersourceBilling } from '@/services/cybersourceService';
 import { selectClient } from '@/store/clientSlice';
@@ -41,6 +48,12 @@ interface OrderConfirmationModalProps {
    * this sheet cannot move the checkout between steps.
    */
   onSessionExpired?: () => void | Promise<void>;
+  /**
+   * Collected in the payment-method step, which the checkout page owns. It has
+   * to be asked for there: once the order moves to card the backend refuses to
+   * apply a gift card.
+   */
+  giftCardCode?: string;
   formData: {
     name: string;
     email: string;
@@ -68,6 +81,7 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
   formData,
   paymentMethod = 'qr',
   onSessionExpired,
+  giftCardCode = '',
 }) => {
   const router = useRouter();
   const selectedShipment = useAppSelector(selectSelectedShipment);
@@ -91,6 +105,17 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [showPrivacyModal, setShowPrivacyModal] = useState(false);
   const [createdOrderId, setCreatedOrderId] = useState<number | null>(null);
+  /**
+   * An order that exists but whose gift card was refused. Kept so a retry
+   * acts on *this* order rather than creating a second one holding the same
+   * garments.
+   */
+  const [giftCardRejection, setGiftCardRejection] = useState<{
+    orderId: number;
+    message: string;
+  } | null>(null);
+  const [appliedGiftCard, setAppliedGiftCard] =
+    useState<AppliedGiftCard | null>(null);
 
   // Card payment modal state
   const [showCardPayment, setShowCardPayment] = useState(false);
@@ -101,8 +126,123 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
     null,
   );
 
+  /**
+   * Renders whatever the order flow came back with. Shared by the first
+   * attempt and by a retry after a refused gift card, so the two cannot drift.
+   */
+  const handleConfirmResult = async (result: ConfirmOrderResult) => {
+    switch (result.status) {
+      case 'card':
+        setGiftCardRejection(null);
+        setAppliedGiftCard(result.giftCard ?? null);
+        setCreatedOrderId(result.orderId);
+        setCybersourceOrderId(result.orderId);
+        setCardBilling(result.billing);
+        setShowCardPayment(true);
+        break;
+
+      case 'qr':
+        setGiftCardRejection(null);
+        setAppliedGiftCard(result.giftCard ?? null);
+        setCreatedOrderId(result.orderId);
+        setQrImageBase64(result.qr);
+        setQrGloss(result.gloss);
+        setShowQRPayment(true);
+        break;
+
+      case 'paid':
+        // The gift card covered everything: nothing left to collect, so the
+        // payment screens are skipped altogether.
+        setGiftCardRejection(null);
+        setAppliedGiftCard(result.giftCard);
+        if (isGuestUser) {
+          try {
+            saveGuestOrderAccess(result.orderId);
+          } catch {
+            // A blocked localStorage must not stop a paid order.
+          }
+        }
+        router.push(`/w/checkout/order-confirmed?orderId=${result.orderId}`);
+        break;
+
+      case 'gift-card-rejected':
+        // The order is fine and already holding stock; only the code failed.
+        setGiftCardRejection({
+          orderId: result.orderId,
+          message: result.message,
+        });
+        setCreatedOrderId(result.orderId);
+        break;
+
+      case 'out-of-stock': {
+        // This sheet has no out-of-stock modal, so name the garments in the
+        // message instead of showing the raw backend text.
+        const names = describeOutOfStockItems(
+          result.variantIds,
+          getCart().items,
+        );
+        setOrderError(
+          names
+            ? `Se quedaron sin stock: ${names}. Quítalas del carrito para continuar.`
+            : 'Una de las prendas se quedó sin stock. Revisa tu carrito e intenta de nuevo.',
+        );
+        break;
+      }
+
+      case 'session-expired':
+        setOrderError(
+          'Tu sesión expiró. Vuelve a ingresar tu dirección para continuar.',
+        );
+        await onSessionExpired?.();
+        break;
+
+      case 'blocked':
+      case 'error':
+        setOrderError(result.message);
+        break;
+
+      default: {
+        // Same exhaustiveness guard as the desktop flow.
+        const unhandled: never = result;
+        throw new Error(`Unhandled confirm order result: ${unhandled}`);
+      }
+    }
+  };
+
+  /**
+   * Retries the payment step on the order that already exists — with a
+   * corrected code, or with none at all when `keepGiftCard` is false.
+   */
+  const handleRetryGiftCard = async (keepGiftCard: boolean) => {
+    const rejection = giftCardRejection;
+    if (!rejection) return;
+
+    setIsCreatingOrder(true);
+    setOrderError('');
+    try {
+      const result = await resumeOrderPayment({
+        orderId: rejection.orderId,
+        paymentMethod: paymentMethod === 'card' ? 'card' : 'qr',
+        giftCardCode: keepGiftCard ? giftCardCode : undefined,
+        formData,
+        selectedCountry,
+        isLoggedIn: !!client && !isGuestUser,
+      });
+      await handleConfirmResult(result);
+    } finally {
+      setIsCreatingOrder(false);
+    }
+  };
+
   const handlePayOrder = async () => {
     if (!hasAcceptedTerms) return;
+
+    // A refused code left an order behind: act on that one, never create a
+    // second reservation for the same garments.
+    if (giftCardRejection) {
+      await handleRetryGiftCard(giftCardCode.trim().length > 0);
+      return;
+    }
 
     setIsCreatingOrder(true);
     setOrderError('');
@@ -120,56 +260,9 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
         selectedFedexService,
         selectedCountry,
         isLoggedIn: !!client && !isGuestUser,
+        giftCardCode,
       });
-
-      switch (result.status) {
-        case 'card':
-          setCreatedOrderId(result.orderId);
-          setCybersourceOrderId(result.orderId);
-          setCardBilling(result.billing);
-          setShowCardPayment(true);
-          break;
-
-        case 'qr':
-          setCreatedOrderId(result.orderId);
-          setQrImageBase64(result.qr);
-          setQrGloss(result.gloss);
-          setShowQRPayment(true);
-          break;
-
-        case 'out-of-stock': {
-          // This sheet has no out-of-stock modal, so name the garments in the
-          // message instead of showing the raw backend text.
-          const names = describeOutOfStockItems(
-            result.variantIds,
-            getCart().items,
-          );
-          setOrderError(
-            names
-              ? `Se quedaron sin stock: ${names}. Quítalas del carrito para continuar.`
-              : 'Una de las prendas se quedó sin stock. Revisa tu carrito e intenta de nuevo.',
-          );
-          break;
-        }
-
-        case 'session-expired':
-          setOrderError(
-            'Tu sesión expiró. Vuelve a ingresar tu dirección para continuar.',
-          );
-          await onSessionExpired?.();
-          break;
-
-        case 'blocked':
-        case 'error':
-          setOrderError(result.message);
-          break;
-
-        default: {
-          // Same exhaustiveness guard as the desktop flow.
-          const unhandled: never = result;
-          throw new Error(`Unhandled confirm order result: ${unhandled}`);
-        }
-      }
+      await handleConfirmResult(result);
     } finally {
       setIsCreatingOrder(false);
     }
@@ -611,6 +704,21 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
             <p style={{ color: '#991b1b', fontSize: '0.875rem' }}>
               {orderError}
             </p>
+          </div>
+        )}
+
+        <div style={{ padding: '0 1rem' }}>
+          <AppliedGiftCardSummary giftCard={appliedGiftCard} />
+        </div>
+
+        {giftCardRejection && (
+          <div style={{ padding: '0 1rem' }}>
+            <GiftCardRejectedNotice
+              message={giftCardRejection.message}
+              isBusy={isCreatingOrder}
+              onRetry={() => handleRetryGiftCard(true)}
+              onContinueWithout={() => handleRetryGiftCard(false)}
+            />
           </div>
         )}
 

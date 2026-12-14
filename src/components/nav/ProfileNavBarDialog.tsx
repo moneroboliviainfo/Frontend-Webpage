@@ -29,6 +29,7 @@ import {
   cancelGiftCard,
   type GiftCard,
 } from '@/services/giftCardService';
+import GiftCardShareActions from '../GiftCardShareActions';
 
 const ProfileNavBarDialog: React.FC<{
   open: boolean;
@@ -512,14 +513,37 @@ const ProfileNavBarDialog: React.FC<{
                         <p className="text-black font-medium text-sm">
                           {giftCard.code ?? `Gift card #${giftCard.id}`}
                         </p>
+                        {giftCard.typeName && (
+                          <p
+                            className="text-gray-500"
+                            style={{ fontSize: '12px', marginTop: '2px' }}
+                          >
+                            {giftCard.typeName}
+                          </p>
+                        )}
                         <p
                           className="text-gray-500"
                           style={{ fontSize: '12px', marginTop: '2px' }}
                         >
-                          Bs. {giftCard.amount}
+                          {/* `value`, not `amount`: with a bonus the card is
+                              worth more than what was charged, and the balance
+                              comes out of `value`. */}
+                          Bs. {giftCard.value}
                           {giftCard.status === 'active' &&
                             ` · saldo Bs. ${giftCard.available}`}
                         </p>
+                        {Number(giftCard.bonusAmount) > 0 && (
+                          <p
+                            style={{
+                              fontSize: '12px',
+                              marginTop: '2px',
+                              color: 'var(--color-primary)',
+                              fontWeight: 500,
+                            }}
+                          >
+                            Incluye Bs. {giftCard.bonusAmount} de regalo
+                          </p>
+                        )}
                         <p
                           style={{
                             fontSize: '12px',
@@ -530,6 +554,15 @@ const ProfileNavBarDialog: React.FC<{
                         >
                           {label}
                         </p>
+                        <GiftCardShareActions
+                          shareUrl={giftCard.shareUrl}
+                          recipientName={giftCard.recipientName}
+                          senderName={giftCard.senderName}
+                          // An expired card still opens (it shows as expired),
+                          // but there is nothing to pass on any more.
+                          hidden={giftCard.status !== 'active'}
+                          compact
+                        />
                         {giftCard.canCancel && (
                           <button
                             type="button"

@@ -63,6 +63,12 @@ interface OrderData {
   deliveryCost: number;
   total: number;
   status: string;
+  /**
+   * The invoice on file is the one issued *before* staff edited this order.
+   * It is still valid — a customer who wants one listing the new products
+   * asks the store to reissue it.
+   */
+  facturaDesactualizada: boolean;
   formData: {
     name: string;
     email: string;
@@ -77,6 +83,37 @@ interface OrderData {
     postalCode: string;
   };
 }
+
+/**
+ * Shown when the invoice on file predates a staff edit of this order.
+ *
+ * Worth saying out loud: the customer would otherwise open an invoice listing
+ * products that are not the ones they are getting and assume it is a mistake.
+ * It is still a valid invoice — the store can reissue it on request.
+ */
+const StaleInvoiceNotice: React.FC = () => (
+  <div
+    style={{
+      display: 'flex',
+      gap: '0.625rem',
+      alignItems: 'flex-start',
+      padding: '0.75rem 1rem',
+      backgroundColor: '#fffbeb',
+      border: '1px solid #fde68a',
+      borderRadius: '0.5rem',
+      margin: '1rem 0',
+    }}
+  >
+    <span aria-hidden="true" style={{ fontSize: '1rem', lineHeight: 1.4 }}>
+      ⚠️
+    </span>
+    <p style={{ color: '#92400e', fontSize: '0.875rem', margin: 0 }}>
+      <strong>Factura emitida antes del cambio de tu pedido.</strong> Sigue
+      siendo válida. Si la necesitas con los productos actualizados, pídela en
+      la tienda y la emitimos de nuevo.
+    </p>
+  </div>
+);
 
 const OrderConfirmedContent: React.FC = () => {
   const searchParams = useSearchParams();
@@ -202,6 +239,7 @@ const OrderConfirmedContent: React.FC = () => {
           deliveryCost: shipmentPrice,
           total: totalPrice,
           status: data.status || '',
+          facturaDesactualizada: data.facturaDesactualizada === true,
           formData: {
             name: isGuestOrder
               ? data.name_phone.name || ''
@@ -447,6 +485,8 @@ const OrderConfirmedContent: React.FC = () => {
               </div>
 
               {/* Order Progress Indicator */}
+              {orderData.facturaDesactualizada && <StaleInvoiceNotice />}
+
               <OrderProgressIndicator status={orderData.status} />
 
               {/* Order Items Summary */}
@@ -651,6 +691,8 @@ const OrderConfirmedContent: React.FC = () => {
             </div>
 
             {/* Order Progress Indicator */}
+            {orderData.facturaDesactualizada && <StaleInvoiceNotice />}
+
             <OrderProgressIndicator status={orderData.status} />
 
             {/* Cart Items - Horizontal Scrollable */}

@@ -48,6 +48,11 @@ interface OrderReviewSectionProps {
   onTermsChange?: (accepted: boolean) => void;
   isCreatingOrder?: boolean;
   orderError?: string;
+  /**
+   * Rendered just above the confirm button — today the gift-card rejection,
+   * which needs its own actions rather than a plain error line.
+   */
+  notice?: React.ReactNode;
 }
 
 const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
@@ -68,6 +73,7 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
   onTermsChange,
   isCreatingOrder = false,
   orderError = '',
+  notice,
 }) => {
   // Modal states
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -350,6 +356,8 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
           <p style={{ color: '#991b1b', fontSize: '0.875rem' }}>{orderError}</p>
         </div>
       )}
+
+      {notice}
 
       {/* Confirm Order Button */}
       {showConfirmButton && onConfirmOrder && (

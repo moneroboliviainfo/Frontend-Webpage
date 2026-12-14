@@ -1,14 +1,70 @@
 import { apiFetch } from '@/shared/api/client';
 
 /**
+ * One entry of the catalog the admin configures. Every sale — in store or on
+ * the web — has to pick one; there is no free-form amount any more.
+ *
+ * Two shapes hide behind these fields: a **fixed** type carries `fixedAmount`
+ * and the buyer sends no amount at all, while a **free** type carries
+ * `minAmount` (and optionally `maxAmount`) and the buyer names the figure.
+ * Sending an amount for a fixed type is a `400`, so read the shape with
+ * `isFreeAmountType` rather than guessing.
+ */
+export interface GiftCardType {
+  id: number;
+  name: string;
+  description: string | null;
+  /** Set on a fixed type; `null` on a free-amount one. */
+  fixedAmount: string | null;
+  /** Set on a free-amount type: the floor the buyer has to reach. */
+  minAmount: string | null;
+  /** `null` on a free-amount type means no ceiling. */
+  maxAmount: string | null;
+  /** A fixed bonus in Bs, or `null` when the bonus is a range (or absent). */
+  bonusAmount: string | null;
+  /** Range bonus: drawn when the card is paid for, never before. */
+  bonusMin: string | null;
+  bonusMax: string | null;
+  soldOut: boolean;
+  /** The artwork shown while choosing. `null` = no cover uploaded yet. */
+  coverImageUrl: string | null;
+}
+
+/** A free-amount type is exactly one without a fixed figure. */
+export const isFreeAmountType = (type: GiftCardType): boolean =>
+  type.fixedAmount === null;
+
+/**
+ * How the bonus reads to a buyer, or `null` when the type has none.
+ *
+ * A range cannot be promised as a number: the backend draws it when the card
+ * is paid for, so before that the only honest thing to show is the range.
+ */
+export const describeTypeBonus = (type: GiftCardType): string | null => {
+  const fixed = Number(type.bonusAmount ?? 0);
+  if (fixed > 0) return `+${fixed.toFixed(0)} Bs. de regalo`;
+
+  const min = Number(type.bonusMin ?? 0);
+  const max = Number(type.bonusMax ?? 0);
+  if (min > 0 && max > 0) {
+    return `Bono sorpresa de +${min.toFixed(0)} a +${max.toFixed(0)} Bs.`;
+  }
+  return null;
+};
+
+/**
  * Public switch for the whole purchase flow. `enabled: false` means the
  * backend answers every sell/QR/card call with `409`, so the page hides the
  * form instead of letting the customer hit that wall.
+ *
+ * `minAmount` used to live here and is gone since 2026-12-09: each type now
+ * carries its own figure.
  */
 export interface GiftCardConfig {
   enabled: boolean;
-  minAmount: string;
   validityMonths: number | null;
+  /** The types offered on the web, already in the order they should show. */
+  types: GiftCardType[];
 }
 
 export const getGiftCardConfig = (): Promise<GiftCardConfig> =>
@@ -24,14 +80,32 @@ export interface GiftCardBilling {
 }
 
 /**
- * The customer's own view of a gift card: never the staff shape. `code` is
- * `null` until it is `active` — a `pending_payment` or `cancelled` one never
- * had a code worth anything.
+ * The customer's own view of a gift card: never the staff shape — staff always
+ * get the code masked and no link at all.
+ *
+ * `code` is `null` until it is `active`: a `pending_payment` or `cancelled`
+ * one never had a code worth anything.
  */
 export interface GiftCard {
   id: number;
   code: string | null;
+  /** What was charged. For what the card is worth, read `value`. */
   amount: string;
+  /**
+   * What the card is actually worth: `amount` + `bonusAmount`. This is the
+   * figure to show as its value — the balance comes out of here, not `amount`.
+   */
+  value: string;
+  /**
+   * The bonus the store threw in. `"0.00"` means either no bonus or a range
+   * that has not been drawn yet (the card is still unpaid) — tell the two
+   * apart with `bonusMin`/`bonusMax`.
+   */
+  bonusAmount: string;
+  /** The range the bonus will be drawn from. Equal values = a fixed bonus. */
+  bonusMin: string | null;
+  bonusMax: string | null;
+  typeName: string | null;
   status: 'pending_payment' | 'active' | 'voided' | 'cancelled';
   paymentType: string;
   createdAt: string;
@@ -47,18 +121,46 @@ export interface GiftCard {
   cancelledAt: string | null;
   branch: { id: number; name: string };
   email: string | null;
+  /** Who it is for, who it is from, and the note. `null` when not filled in. */
+  recipientName: string | null;
+  senderName: string | null;
+  message: string | null;
+  /**
+   * The card's own public page, `{FRONTEND_URL}/w/gift-cards/v/<token>`, and
+   * what its QR points at. Only present once `active`; `null` on cards issued
+   * before links existed.
+   *
+   * **Bearer**: this link is worth the same as the code, so it only ever goes
+   * to the owner.
+   */
+  shareUrl: string | null;
+  /** The whole card image (1600 × 1224), for downloading and sharing. */
+  imageUrl: string | null;
+  /** The two halves, to lay out with a gap that takes the page's colour. */
+  imageCoverUrl: string | null;
+  imageInfoUrl: string | null;
 }
 
 export interface BuyGiftCardInput {
-  amount: number;
+  /** A type from `config.types`. Required since 2026-12-09. */
+  typeId: number;
+  /**
+   * Only for a free-amount type. Sending it for a fixed one is a `400`, so
+   * leave it out unless `isFreeAmountType` says otherwise.
+   */
+  amount?: number;
   // Must be a branch that sells online (the one already selected sitewide) —
   // the backend answers 400 otherwise, and it is where the invoice comes from.
   branchId: number;
   payment_type: 'qr' | 'card_online';
   billing: GiftCardBilling;
-  // Where the code is emailed. Required for a guest; a logged-in customer
+  // Where the card is emailed. Required for a guest; a logged-in customer
   // defaults to their account email on the backend.
   email?: string;
+  /** Optional personalisation, printed on the card image and in the email. */
+  recipientName?: string;
+  senderName?: string;
+  message?: string;
 }
 
 export const buyGiftCard = (input: BuyGiftCardInput): Promise<GiftCard> =>
@@ -93,6 +195,49 @@ export const listGiftCards = (
 
 export const getGiftCard = (id: number): Promise<GiftCard> =>
   apiFetch<GiftCard>(`web-page/gift-cards/${id}`, { auth: true });
+
+/**
+ * What the public card page shows. A deliberately narrower shape than
+ * `GiftCard`: no ids, no branch, nothing about the purchase — whoever holds
+ * the link is not necessarily the buyer.
+ */
+export interface GiftCardPublicView {
+  /** Full while `active`; masked (`GC-****-9QXM`) once voided. */
+  code: string;
+  imageUrl: string | null;
+  imageCoverUrl: string | null;
+  imageInfoUrl: string | null;
+  status: 'active' | 'voided';
+  typeName: string | null;
+  /** What it is worth, charged + bonus. Show this one. */
+  value: string;
+  amount: string;
+  bonusAmount: string;
+  recipientName: string | null;
+  senderName: string | null;
+  message: string | null;
+  activatedAt: string | null;
+  /** Midnight it stops being valid — show the day *before* this. */
+  expiresAt: string | null;
+  expired: boolean;
+  /** Spendable today; `0` once expired or voided. */
+  available: string;
+}
+
+/**
+ * The card's public page, for whoever was given the link. No login: the card
+ * is to the bearer, and the recipient of a gift has no account here.
+ *
+ * `404` covers a token that does not exist, was never paid for, or was
+ * discarded — all the same answer on purpose, so nothing leaks.
+ */
+export const getGiftCardByToken = (
+  token: string,
+): Promise<GiftCardPublicView> =>
+  apiFetch<GiftCardPublicView>(
+    `web-page/gift-cards/view/${encodeURIComponent(token)}`,
+    { errorMessage: 'No pudimos cargar esta gift card' },
+  );
 
 /**
  * Drops a `pending_payment` gift card the customer decided not to pay for.
