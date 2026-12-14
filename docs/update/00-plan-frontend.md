@@ -3,7 +3,7 @@
 Este archivo es el **tablero de trabajo**. Los demás `docs/update/*` son el mapa
 del backend (no se editan); acá anotamos qué se hizo, qué falta y en qué orden.
 
-Última revisión: **31/10/2026**.
+Última revisión: **13/12/2026** (gift cards del 9/12 y 11/12).
 
 ## Alcance: este repo es solo el storefront
 
@@ -44,7 +44,7 @@ El de siempre ([../areglos/protocolo-de-trabajo.md](../areglos/protocolo-de-trab
 un cambio a la vez, de lo fácil a lo difícil, verificación manual entre cada
 uno, y **todo local — no se commitea ni se pushea sin pedido explícito**.
 Verificación mínima de cada paso: `pnpm run typecheck` (debe dar 0) y
-`pnpm run lint` (no debe subir sobre la base: **116 problemas**). Sin `build`.
+`pnpm run lint` (no debe subir sobre la base: **117 problemas** — 56 errores, 61 avisos, todos preexistentes). Sin `build`.
 
 ---
 
@@ -74,6 +74,34 @@ Verificación mínima de cada paso: `pnpm run typecheck` (debe dar 0) y
 | 92 | Storefront sin `warehouseStock`/`inTransitStock` | nunca se usaron |
 | — | Listados públicos: `categories` como array directo | se lee bien; `sizes`/`subcategories`/`first-discount` no se consumen |
 
+### Diciembre — gift cards y paso de pago
+
+| # | Ítem | Dónde quedó |
+|---|---|---|
+| B6 | **Cancelar una orden** (`POST /web-page/customers/cancel/order/:id`), con confirmación en línea y el resultado leído de la respuesta | `cancelOrder` en [`orderService.ts`](../../src/utils/orderService.ts), [`ProfileNavBarDialog.tsx`](../../src/components/nav/ProfileNavBarDialog.tsx) |
+| 18 §10 | **Tipos de gift card**: el config trae `types[]` (ya no `minAmount`) y la compra manda `typeId`; `amount` solo en un tipo de monto libre. Bono fijo o rango, `soldOut`, portada | [`GiftCardTypePicker.tsx`](../../src/app/w/gift-cards/GiftCardTypePicker.tsx), [`giftCardService.ts`](../../src/services/giftCardService.ts) |
+| 18 §9 | **Personalización**: `recipientName` / `senderName` (60) y `message` (**150**, bajó de 300) | [`gift-cards/page.tsx`](../../src/app/w/gift-cards/page.tsx) |
+| 18 §9 | **Página pública de la tarjeta** `/w/gift-cards/v/:token`, sin login, con la imagen en dos partes, el código, el saldo y compartir. `noindex`: el token es al portador | [`v/[token]/`](../../src/app/w/gift-cards/v/) |
+| 18 §9 | **Compartir por WhatsApp** y "Ver tarjeta" en las tres pantallas web (mis gift cards, pago confirmado, página pública) | [`GiftCardShareActions.tsx`](../../src/components/GiftCardShareActions.tsx) |
+| 18 §10.1 | **`value` en vez de `amount`** como valor de la tarjeta, y el bono mostrado donde ya está sorteado | [`ProfileNavBarDialog.tsx`](../../src/components/nav/ProfileNavBarDialog.tsx), [`confirmed/page.tsx`](../../src/app/w/gift-cards/confirmed/page.tsx) |
+| 04 | **Paso de pago web** (`PUT /web-page/orders/:id/payment`): gift card + QR ↔ tarjeta, `nextStep` `qr`/`card`/`done`, y recuperación sin duplicar la orden | `preparePayment` y `resumeOrderPayment` en [`confirmOrder.ts`](../../src/utils/confirmOrder.ts) |
+| 04 | Campo de gift card **antes** del selector de método, y `?giftCard=<token>` precargado desde la página de la tarjeta | [`GiftCardCodeField.tsx`](../../src/app/w/checkout/GiftCardCodeField.tsx), [`checkout/page.tsx`](../../src/app/w/checkout/page.tsx) |
+| 08 | **`facturaDesactualizada`**: aviso "Factura emitida antes del cambio de tu pedido" | [`order-confirmed/page.tsx`](../../src/app/w/checkout/order-confirmed/page.tsx) |
+
+Tres decisiones de ese bloque que no son obvias al leer el código:
+
+1. **Con gift card la orden se crea en QR aunque el cliente elija tarjeta.** Una
+   orden creada como `card_online` no admite gift card nunca (Cybersource no
+   puede desfirmar un cobro), así que el cambio a tarjeta se hace en el paso de
+   pago, después de aplicar la tarjeta de regalo.
+2. **Un código rechazado no es un error de la compra.** La orden ya existe y
+   está reservando prendas; volver a `confirmOrder` crearía una **segunda**
+   reserva de lo mismo. Por eso existe `resumeOrderPayment`, que actúa sobre la
+   orden en mano — reintentar con otro código o pagar sin la gift card.
+3. **La página pública va `noindex`.** El token del enlace vale lo mismo que el
+   código: un buscador que lo indexara publicaría el saldo.
+
+
 Dos de estos no eran mejoras, eran **reparaciones**: sin `branchId`,
 `POST /web-page/orders/online` y `POST /shipping/rates` respondían `400`, así
 que ninguna compra online podía completarse.
@@ -93,15 +121,6 @@ había de verdad eran los *fallbacks* en inglés, ahora en español.
 ## 🔜 Pendiente, en orden de ataque
 
 Orden = primero lo que más daño hace, y dentro de eso lo más fácil.
-
-### Grupo B — medios
-
-**B6. Cancelar una orden** (ítem 347, segunda parte)
-No existe: no hay ninguna llamada a `POST /web-page/customers/cancel/order/:id`.
-No es un arreglo, es funcionalidad nueva — y el doc pide mostrar el resultado
-con la respuesta del `POST`, porque después la orden desaparece de `orders[]` y
-su detalle da `404`.
-Complejidad: **media**. Decidir antes si entra en el alcance.
 
 ### Pedido al backend — imágenes (bloquea el rendimiento, no se arregla del lado del front)
 
@@ -155,10 +174,10 @@ Ver [../areglos/plan-refactor.md](../areglos/plan-refactor.md).
 1. ~~**Grupo A**~~ — hecho.
 2. ~~**B5**~~ — hecho.
 3. ~~**B4**~~ — hecho.
-4. Decidir si **B6** entra en el alcance.
+4. ~~**B6**~~ — hecho (cancelar orden).
 5. ~~**C8**~~ — hecho (el flujo de pago ya no está duplicado).
 6. ~~**B0**~~ — hecho. Ahora sí hay `client` real para verificar.
-7. Decidir si **B6** entra en el alcance.
+7. ~~**Gift cards + paso de pago**~~ — hecho (ver "Diciembre" arriba).
 8. ~~**C7**~~ — hecho.
 9. **C9** (deduplicar el formulario) — refactor puro, sin apuro. Es lo único
    que queda del lado del front, además del pedido de imágenes al backend.
@@ -171,16 +190,20 @@ probar un pago**. Mientras siga así, todo el Grupo C se hace a ciegas.
 ## 🧪 Pruebas manuales — se hacen todas al final
 
 Se acumulan acá a medida que se cierra cada ítem, y se corren **de una sola vez
-al terminar**. Marcá cada una al pasarla.
+al terminar**. Marca cada una al pasarla.
 
+> **Bloque D (gift cards) está bloqueado**: el backend todavía no desplegó el
+> bloque del 9 y 11 de diciembre. Hasta entonces la pantalla de compra muestra
+> "Gift cards no disponibles", que es lo correcto — no hay nada que arreglar.
+>
 > **Estado al 03/11/2026**: navegando en local **a simple vista todo funciona**
 > — catálogo, selector de sucursal, producto, outfits y checkout cargan. Eso es
 > una observación, **no** una verificación: ninguna casilla de abajo está
 > tildada todavía. Las que importan son las que distinguen "carga" de "hace lo
 > correcto" (los `branchId` en Network, los caminos de error, los totales).
 
-**Antes de empezar**: `pnpm run dev`. Recordá que apunta a la **API de
-producción**: podés navegar, cotizar y mirar el Network sin problema, pero
+**Antes de empezar**: `pnpm run dev`. Recuerda que apunta a la **API de
+producción**: puedes navegar, cotizar y mirar el Network sin problema, pero
 **no completes un pago** salvo en el bloque C, que es a conciencia.
 
 ### Cómo tener sesión en local (hace falta para A-19 a A-21 y A-40 a A-49)
@@ -308,11 +331,55 @@ Sesión vencida a mitad del checkout (C7) — se provoca **ensuciando el token**
 - [ ] A-53. Lo mismo con sesión **registrada** (token de Google ensuciado): debe decir *"Volvé a iniciar sesión"* y mostrar la pantalla de login, **no** abrir una sesión de invitado.
 - [ ] A-54. Invitado/registrado: el ícono de usuario y el menú hamburguesa siguen distinguiendo bien invitado de cuenta real (se centralizó esa comprobación en 6 archivos).
 
+### Bloque D — gift cards y paso de pago (diciembre)
+
+Nada de esto se puede probar hasta que el backend despliegue el bloque del 9 y
+11 de diciembre: hoy `GET /web-page/gift-cards/config` todavía no devuelve
+`types`, así que la pantalla de compra se queda en "Gift cards no disponibles"
+(que es el comportamiento correcto, no un error).
+
+**Compra (local, sin pagar)**
+- [ ] D-1. `/w/gift-cards` muestra los tipos con portada, precio y bono. Un tipo de **monto fijo** no pide monto; uno **libre** sí, con su mínimo y máximo.
+- [ ] D-2. Un tipo con `soldOut: true` se ve agotado y **no se puede elegir**.
+- [ ] D-3. Cambiar de tipo **borra el monto** escrito para el anterior.
+- [ ] D-4. Bono de rango: dice "Bono sorpresa de +X a +Y", **no** un número exacto.
+- [ ] D-5. El mensaje corta a los **150** caracteres y el contador lo refleja.
+- [ ] D-6. Con "Para" llenado, la etiqueta del correo cambia a "(a dónde enviamos la tarjeta)".
+- [ ] D-7. Config con `enabled: true` pero `types: []` → pantalla de "no disponibles", sin formulario.
+- [ ] D-8. El body de `POST /web-page/gift-cards` trae `typeId` y **no** trae `amount` en un tipo fijo. (Cortar antes de pagar.)
+
+**Página pública de la tarjeta**
+- [ ] D-9. `/w/gift-cards/v/<token>` abre **sin sesión** (probar en ventana privada).
+- [ ] D-10. Se ven las **dos mitades** de la imagen con el espacio del color de la página.
+- [ ] D-11. El código completo aparece y "Copiar" funciona.
+- [ ] D-12. "Válida hasta" muestra **el día anterior** a `expiresAt`.
+- [ ] D-13. Token inexistente → "No encontramos esta gift card" (no una pantalla rota).
+- [ ] D-14. Ver el `<head>`: tiene `noindex`.
+- [ ] D-15. "Usar en la tienda online" lleva al checkout con el campo **ya cargado**.
+- [ ] D-16. Una tarjeta anulada o vencida **no** muestra ese botón.
+
+**Paso de pago en el checkout**
+- [ ] D-17. Sin tocar la gift card, el checkout se comporta **igual que antes** y en Network **no** aparece ningún `PUT .../payment`.
+- [ ] D-18. Un código mal escrito se marca en rojo **antes** de enviar nada (no gasta intento).
+- [ ] D-19. Con código + QR: sale "Gift card aplicada −X" y "A pagar ahora Y".
+- [ ] D-20. Con código + tarjeta: la orden se crea como **`qr`** y recién después el `PUT` la pasa a `card_online`.
+- [ ] D-21. **Código inválido**: aparece el aviso con "Reintentar" y "Pagar sin la gift card", y en Network **no** se crea una segunda orden.
+- [ ] D-22. "Pagar sin la gift card" manda el `PUT` **sin** `giftCard` y cobra el total.
+- [ ] D-23. Con envío, `nextStep` **nunca** es `done` (la gift card no paga el envío).
+- [ ] D-24. Checkout internacional (FedEx): el campo de gift card **no aparece**.
+
+**Mis gift cards y confirmación**
+- [ ] D-25. "Mis gift cards" muestra `value` (no `amount`), el bono y el tipo.
+- [ ] D-26. "Compartir" abre WhatsApp con el enlace; "Ver tarjeta" abre la página pública.
+- [ ] D-27. Una `pending_payment` **no** muestra compartir.
+- [ ] D-28. `/w/gift-cards/confirmed` muestra la imagen, el bono ya sorteado y el compartir.
+
 ### Bloque B — necesitan el backend real, sin completar el pago
 
 - [ ] B-1. Checkout con dirección **internacional**: el body de `shipping/rates` trae `branchId`, y vuelven servicios con precio en Bs.
 - [ ] B-2. Un producto sin peso/empaque cargado da el mensaje del backend nombrando el producto, no "No hay opciones de envío disponibles".
 - [ ] B-3. Al confirmar la orden, el body de `web-page/orders/online` trae `branchId`. (Cortar antes de pagar.)
+- [ ] B-4. Una orden editada por el staff muestra el aviso *"Factura emitida antes del cambio de tu pedido"* (hace falta que alguien la edite desde el panel).
 
 ### Bloque C — requieren pagar de verdad 💸
 
@@ -323,5 +390,9 @@ con montos mínimos y avisando a quien mira las ventas.
 - [ ] C-2. **Tarjeta rechazada**: con una tarjeta de prueba que rechace, el retorno cae en `paymentStatus=rejected` y muestra la pantalla de A-16.
 - [ ] C-3. **Tarjeta con tiempo agotado** (`409` en `checkout-params`): sale *"Se agotó el tiempo para pagar esta orden"*.
 - [ ] C-4. **Compra completa**: QR pagado → orden `paid` y `order-confirmed` muestra el detalle.
-- [ ] C-5. **Sin stock al crear la orden**: difícil de provocar a mano (hace falta que otro se lleve la última unidad entre el reprice y la confirmación). Si se puede simular, en escritorio reabre el modal de stock y en móvil nombra las prendas.
+- [ ] C-5. **Gift card que paga todo**: una orden **sin envío** cubierta entera por la gift card queda `paid` en la misma llamada (`nextStep: done`) y salta directo a "compra confirmada", sin QR ni tarjeta.
+- [ ] C-6. **QR anulado al cambiar el monto**: generar el QR, aplicar una gift card y confirmar que vuelven `voidedQrIds`, que el QR viejo deja de mostrarse y que se genera otro.
+- [ ] C-7. **Tarjeta ya elegida**: después de pasar a tarjeta, un nuevo intento de aplicar gift card da `409` y la pantalla lo dice.
+- [ ] C-8. **Compra de gift card pagada**: el correo llega con la imagen, la tarjeta queda `active` y el bono sorteado coincide con el que muestra la pantalla.
+- [ ] C-9. **Sin stock al crear la orden**: difícil de provocar a mano (hace falta que otro se lleve la última unidad entre el reprice y la confirmación). Si se puede simular, en escritorio reabre el modal de stock y en móvil nombra las prendas.
 

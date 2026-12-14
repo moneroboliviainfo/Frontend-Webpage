@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import NavBar from '@/components/nav/NavBar';
 import { GenderStorage } from '@/shared/storage/genderStorage';
+import GiftCardShareActions from '@/components/GiftCardShareActions';
 import { getGiftCard, type GiftCard } from '@/services/giftCardService';
 
 type PaymentIssue = 'rejected' | 'review';
@@ -161,11 +162,55 @@ function GiftCardConfirmedContent() {
           className="font-bold text-gray-900"
           style={{ fontSize: '1.5rem', marginBottom: '0.75rem' }}
         >
-          ¡Listo! Te enviamos el código a tu correo
+          {giftCard.recipientName?.trim()
+            ? `¡Listo! Enviamos la gift card para ${giftCard.recipientName.trim()}`
+            : '¡Listo! Te enviamos la gift card a tu correo'}
         </h1>
         <p className="text-gray-600" style={{ marginBottom: '1.5rem' }}>
-          Guárdalo: se usa al pagar en cualquiera de nuestras tiendas.
+          {giftCard.recipientName?.trim()
+            ? 'También puedes compartirle el enlace de la tarjeta ahora mismo.'
+            : 'Guárdala: se usa al pagar en cualquiera de nuestras tiendas.'}
         </p>
+
+        {/* The two halves with a gap, same as the card's own page: the space
+            takes the page colour instead of the strip baked into `imageUrl`.
+            The QR is already drawn inside the artwork. */}
+        {giftCard.imageCoverUrl && giftCard.imageInfoUrl && (
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '1.5%',
+              marginBottom: '1.5rem',
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={giftCard.imageCoverUrl}
+              alt=""
+              style={{
+                width: '100%',
+                aspectRatio: '8 / 3',
+                objectFit: 'cover',
+                borderRadius: '0.5rem',
+                display: 'block',
+              }}
+            />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={giftCard.imageInfoUrl}
+              alt={`Gift card de Bs. ${giftCard.value}`}
+              style={{
+                width: '100%',
+                aspectRatio: '8 / 3',
+                objectFit: 'cover',
+                borderRadius: '0.5rem',
+                display: 'block',
+              }}
+            />
+          </div>
+        )}
+
         <div
           style={{
             padding: '1.25rem',
@@ -194,7 +239,33 @@ function GiftCardConfirmedContent() {
           >
             Saldo: Bs. {giftCard.available}
           </p>
+          {/* The bonus is only drawn when the card is paid for, so this is the
+              first screen that can name the figure instead of a range. */}
+          {Number(giftCard.bonusAmount) > 0 && (
+            <p
+              style={{
+                fontSize: '0.875rem',
+                marginTop: '0.25rem',
+                color: 'var(--color-primary)',
+                fontWeight: 600,
+              }}
+            >
+              ¡Te regalamos Bs. {giftCard.bonusAmount} extra!
+            </p>
+          )}
         </div>
+
+        <div
+          className="flex items-center justify-center"
+          style={{ marginBottom: '1.5rem' }}
+        >
+          <GiftCardShareActions
+            shareUrl={giftCard.shareUrl}
+            recipientName={giftCard.recipientName}
+            senderName={giftCard.senderName}
+          />
+        </div>
+
         <Actions>
           <PrimaryButton onClick={goToStore}>Volver a la tienda</PrimaryButton>
         </Actions>
