@@ -41,7 +41,7 @@ const GiftCardHeroButton: React.FC = () => (
     }}
   >
     <Image
-      src="/logos/botongifcard.png"
+      src="/logos/botongifcard1.png"
       alt="Compra tus gift cards"
       width={WIDTH}
       height={HEIGHT}

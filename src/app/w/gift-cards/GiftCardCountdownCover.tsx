@@ -70,7 +70,7 @@ export const GiftCardCountdownCover: React.FC<GiftCardCountdownCoverProps> = ({
     <section className="gift-card-cover">
       <div className="gift-card-cover__media">
         <Image
-          src="/images/portadagifcard.webp"
+          src="/images/portadagif.png"
           alt="Monero Christmas Gift Card"
           width={WIDTH}
           height={HEIGHT}
