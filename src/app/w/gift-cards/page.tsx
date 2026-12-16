@@ -155,7 +155,18 @@ export default function GiftCardsPurchasePage() {
    * or send one at all to a fixed type (a `400`).
    */
   const handleSelectType = (type: GiftCardType) => {
-    setForm((prev) => ({ ...prev, typeId: String(type.id), amount: '' }));
+    // A free-amount type starts at its own minimum rather than empty: an
+    // empty box reads as "you must work out a figure", when in fact the
+    // minimum is a perfectly good answer and raising it is optional.
+    const startingAmount =
+      isFreeAmountType(type) && type.minAmount !== null
+        ? String(Number(type.minAmount))
+        : '';
+    setForm((prev) => ({
+      ...prev,
+      typeId: String(type.id),
+      amount: startingAmount,
+    }));
     setErrors((prev) => ({ ...prev, typeId: undefined, amount: undefined }));
     setStep('form');
     // The form replaces the catalog, so without this the browser keeps the
@@ -621,10 +632,8 @@ export default function GiftCardsPurchasePage() {
                   </p>
 
                   <div
+                    className="gift-card-form__pair"
                     style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1fr 1fr',
-                      gap: '0.75rem',
                       marginBottom: '0.75rem',
                     }}
                   >
@@ -768,10 +777,8 @@ export default function GiftCardsPurchasePage() {
                 </div>
 
                 <div
+                  className="gift-card-form__pair"
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: '0.75rem',
                     marginBottom: '0.75rem',
                   }}
                 >
@@ -886,10 +893,8 @@ export default function GiftCardsPurchasePage() {
                 </div>
 
                 <div
+                  className="gift-card-form__pair"
                   style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr',
-                    gap: '0.75rem',
                     marginBottom:
                       form.paymentMethod === 'card_online'
                         ? '0.75rem'
@@ -1045,10 +1050,8 @@ export default function GiftCardsPurchasePage() {
                       </select>
                     </div>
                     <div
+                      className="gift-card-form__pair"
                       style={{
-                        display: 'grid',
-                        gridTemplateColumns: '1fr 1fr',
-                        gap: '0.75rem',
                         marginBottom: '0.75rem',
                       }}
                     >

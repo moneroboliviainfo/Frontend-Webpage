@@ -204,6 +204,7 @@ const GiftCardCardPaymentModal: React.FC<GiftCardCardPaymentModalProps> = ({
               maxLength={23}
             />
             <div
+              className="card-payment-modal__brands"
               style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}
             >
               <VisaLogo />

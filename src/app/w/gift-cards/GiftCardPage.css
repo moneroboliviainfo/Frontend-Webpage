@@ -27,3 +27,29 @@
 .gift-card-page > .gift-card-page__content:last-child {
   margin-top: auto;
 }
+
+/**
+ * The paired fields — CI/nombre, teléfono/complemento, ciudad/dirección.
+ *
+ * Two up they were ~130px wide on a 360px phone, which is barely enough for
+ * the label let alone the value. They stack until there is room for both.
+ */
+.gift-card-form__pair {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@media (min-width: 540px) {
+  .gift-card-form__pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* The white card carries less padding where the screen is narrow, so the
+   fields themselves keep the width. */
+@media (max-width: 420px) {
+  .gift-card-form {
+    padding: 1.125rem 0.875rem;
+  }
+}

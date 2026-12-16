@@ -56,10 +56,7 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
     if (!Number.isFinite(endTimestamp)) return;
 
     const tick = () => {
-      const secs = Math.max(
-        0,
-        Math.ceil((endTimestamp - Date.now()) / 1000),
-      );
+      const secs = Math.max(0, Math.ceil((endTimestamp - Date.now()) / 1000));
       setTimeLeft(secs);
       if (secs <= 0) setQrDead(true);
     };
@@ -120,7 +117,11 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
       >
         <div
           className="bg-white rounded-lg text-center"
-          style={{ width: '90%', maxWidth: '500px', padding: '2rem' }}
+          style={{
+            width: '90%',
+            maxWidth: '500px',
+            padding: 'clamp(1rem, 4vw, 2rem)',
+          }}
           onClick={(e) => e.stopPropagation()}
         >
           <div
@@ -177,7 +178,7 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
           maxWidth: '500px',
           maxHeight: '90vh',
           overflow: 'auto',
-          padding: '2rem',
+          padding: 'clamp(1rem, 4vw, 2rem)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -216,8 +217,13 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
             src={`data:image/png;base64,${qrImageBase64}`}
             alt="QR Code"
             style={{
-              width: '300px',
-              height: '300px',
+              // Was a flat 300px: inside a modal that is 90% of the viewport
+              // with 2rem of padding, that overflowed the box on any phone
+              // narrower than ~400px. `min()` keeps it 300 where there is
+              // room and shrinks it where there is not.
+              width: 'min(300px, 100%)',
+              height: 'auto',
+              aspectRatio: '1 / 1',
               border: '1px solid #e5e7eb',
               borderRadius: '0.5rem',
             }}

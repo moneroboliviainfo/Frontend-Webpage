@@ -171,3 +171,31 @@
 .card-payment-modal__security svg {
   flex: 0 0 16px;
 }
+
+/**
+ * Narrow screens: the card number needs the room more than the logos do.
+ *
+ * In the flex row the Visa and Mastercard marks take roughly 160px, and the
+ * modal only has ~230px inside its padding on a 320px phone — which left the
+ * number field about 35px wide. The brands are decoration; the field is not.
+ */
+@media (max-width: 420px) {
+  .card-payment-modal {
+    padding: 1.125rem 0.875rem;
+  }
+
+  .card-payment-modal__brands {
+    display: none !important;
+  }
+}
+
+/* Between those sizes they stay, but smaller. */
+@media (min-width: 421px) and (max-width: 560px) {
+  .card-payment-modal {
+    padding: 1.5rem 1.25rem;
+  }
+
+  .card-payment-modal__brands img {
+    height: 20px !important;
+  }
+}

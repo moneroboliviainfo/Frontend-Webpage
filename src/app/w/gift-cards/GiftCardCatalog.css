@@ -183,9 +183,11 @@
 
 .gift-card-chosen__info {
   flex: 1;
-  /* Without this a long type name refuses to wrap and pushes "Cambiar" off
-     the row on a phone. */
-  min-width: 0;
+  /* A floor, not zero: with `min-width: 0` the column was squeezed to ~65px
+     between the thumbnail and the button, and every word wrapped onto its
+     own line ("Bono / sorpresa / de / +150 / a / +500"). Below this the
+     button wraps to its own row instead. */
+  min-width: 9rem;
 }
 
 .gift-card-chosen__label {
@@ -234,4 +236,112 @@
   font-size: 0.875rem;
   font-weight: 600;
   margin-bottom: 0.375rem;
+}
+
+/**
+ * Narrow screens: the thumbnail gives up width first.
+ *
+ * At 7.5rem it left the name and price barely 40px before the row wrapped,
+ * which broke the summary into three awkward lines.
+ */
+/**
+ * Phone: thumbnail and details share the top row, and "Cambiar" drops to a
+ * full-width row of its own. Three things abreast simply do not fit, and the
+ * one that can move is the button.
+ */
+@media (max-width: 560px) {
+  .gift-card-chosen {
+    padding: 0.75rem;
+  }
+
+  .gift-card-chosen__cover {
+    width: 5.5rem;
+  }
+
+  .gift-card-chosen__change {
+    flex: 1 0 100%;
+    margin-top: 0.75rem;
+    padding: 0.55rem 0.875rem;
+  }
+}
+
+@media (max-width: 360px) {
+  /* Last resort on the smallest phones: the details take the full width and
+     the thumbnail sits above them. */
+  .gift-card-chosen__cover {
+    width: 100%;
+  }
+}
+
+/* The amount box of a free-amount card --------------------------------- */
+
+.gift-card-chosen__amount-help {
+  font-size: 0.8125rem;
+  color: #6b7280;
+  margin: 0 0 0.5rem;
+}
+
+/**
+ * The "Bs." lives beside the field, not inside its value: typing over a
+ * prefix is the classic way these boxes get mangled.
+ */
+.gift-card-chosen__amount-field {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid #d1d5db;
+  border-radius: 0.5rem;
+  background: var(--color-white, #fff);
+  padding: 0 0.75rem;
+}
+
+.gift-card-chosen__amount-field:focus-within {
+  border-color: #111827;
+}
+
+.gift-card-chosen__amount-field span {
+  color: #6b7280;
+  font-size: 0.9375rem;
+}
+
+.gift-card-chosen__amount-field input {
+  flex: 1;
+  /* Zero is deliberate: a number input carries a default size that would
+     otherwise keep the box wide enough to overflow a small phone. */
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: 0.625rem 0;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: #111827;
+}
+
+.gift-card-chosen__raises {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.625rem;
+}
+
+.gift-card-chosen__raise {
+  border: 1px solid var(--color-primary);
+  border-radius: 999px;
+  background: none;
+  color: var(--color-primary);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+
+.gift-card-chosen__raise:hover {
+  background: rgba(0, 39, 34, 0.07);
+}
+
+.gift-card-chosen__amount-error {
+  color: #dc2626;
+  font-size: 0.8rem;
+  margin: 0.375rem 0 0;
 }

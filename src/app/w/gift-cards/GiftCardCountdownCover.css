@@ -252,9 +252,10 @@
   justify-content: center;
   gap: 0.5rem 0.75rem;
   width: 100%;
-  /* Matches the form card so the two read as one column, not a narrow
-     banner floating over a wide panel. */
-  max-width: 90rem;
+  /* Narrow on purpose: the form below is 48rem and the catalog 82rem, and a
+     bar stretched to the wider of them would be mostly empty space around
+     four numbers. */
+  max-width: 48rem;
   margin: 0 0 1.25rem;
   padding: 0.75rem 1rem;
   border-radius: 0.75rem;
