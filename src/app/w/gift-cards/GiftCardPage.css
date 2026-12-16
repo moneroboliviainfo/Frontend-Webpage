@@ -1,0 +1,29 @@
+/**
+ * The shell every screen of this page shares.
+ */
+
+/**
+ * `min-height: 100vh` alone left the footer floating mid-screen whenever the
+ * content was short: the box stretched to the viewport but the footer sat
+ * wherever the content happened to end, with backdrop showing below it.
+ *
+ * A flex column with the body taking the slack pushes the footer down to the
+ * fold, and lets it sit naturally below the content once the page is long
+ * enough to scroll.
+ */
+.gift-card-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+/**
+ * The last child of a flex column with `margin-top: auto` is pushed to the
+ * bottom — one rule instead of tagging the content wrapper of all six
+ * screens this page can render. The second selector catches the open phase,
+ * where the footer is wrapped to lift it above the fixed backdrop.
+ */
+.gift-card-page > footer,
+.gift-card-page > .gift-card-page__content:last-child {
+  margin-top: auto;
+}

@@ -59,6 +59,35 @@ export const describeTypeBonus = (type: GiftCardType): string | null => {
   return null;
 };
 
+/** What the card costs, as one line of text. */
+export const describeTypePrice = (type: GiftCardType): string => {
+  if (type.fixedAmount !== null)
+    return `Bs. ${Number(type.fixedAmount).toFixed(2)}`;
+  if (type.minAmount !== null)
+    return `Desde Bs. ${Number(type.minAmount).toFixed(2)}`;
+  return 'Monto a elegir';
+};
+
+/**
+ * "Disponible hasta el 31 de diciembre" for a seasonal type, or `null` when
+ * it is permanent.
+ *
+ * `saleEndDate` is a plain `YYYY-MM-DD` day in Bolivia, so it is taken apart
+ * rather than passed to `new Date()` — parsed as a date-only string it lands
+ * at UTC midnight, which in Bolivia (UTC−4) is the *previous* evening, and
+ * the label would name the wrong day.
+ */
+export const describeTypeSaleEnd = (type: GiftCardType): string | null => {
+  if (!type.saleEndDate) return null;
+  const [year, month, day] = type.saleEndDate.split('-').map(Number);
+  if (!year || !month || !day) return null;
+  const label = new Date(year, month - 1, day).toLocaleDateString('es-BO', {
+    day: 'numeric',
+    month: 'long',
+  });
+  return `Disponible hasta el ${label}`;
+};
+
 /**
  * Public switch for the whole purchase flow. `enabled: false` means the
  * backend answers every sell/QR/card call with `409`, so the page hides the

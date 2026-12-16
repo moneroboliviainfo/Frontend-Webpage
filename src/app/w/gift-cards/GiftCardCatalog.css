@@ -1,0 +1,237 @@
+.gift-card-catalog {
+  width: 100%;
+  max-width: 82rem;
+  margin: 0 auto;
+}
+
+.gift-card-catalog__title {
+  font-size: clamp(1.5rem, 3.5vw, 2.5rem);
+  font-weight: 700;
+  color: #111827;
+  text-align: center;
+  margin: 0 0 0.375rem;
+}
+
+.gift-card-catalog__subtitle {
+  color: #4b5563;
+  text-align: center;
+  font-size: clamp(0.875rem, 1.4vw, 1.0625rem);
+  margin: 0 0 1.75rem;
+}
+
+/**
+ * Two up on a phone, more as the screen allows.
+ *
+ * A 15rem floor rather than one card per row: the point of this step is to
+ * see the whole range without scrolling, and a single column on a phone
+ * would need three screens to show four cards.
+ */
+.gift-card-catalog__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  gap: 1.25rem;
+}
+
+@media (max-width: 420px) {
+  /* Below this the two columns get too narrow for the price to breathe. */
+  .gift-card-catalog__grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gift-card-item {
+  display: flex;
+  flex-direction: column;
+  background: var(--color-white, #fff);
+  border: 1px solid #e5e7eb;
+  border-radius: 0.875rem;
+  overflow: hidden;
+  box-shadow: 0 6px 18px rgba(0, 39, 34, 0.08);
+  transition:
+    transform 0.2s cubic-bezier(0.2, 0.7, 0.3, 1),
+    box-shadow 0.2s ease;
+}
+
+.gift-card-item:hover:not(.gift-card-item--sold-out) {
+  transform: translateY(-4px);
+  box-shadow: 0 14px 28px rgba(0, 39, 34, 0.16);
+}
+
+.gift-card-item--sold-out {
+  opacity: 0.6;
+}
+
+.gift-card-item__cover {
+  display: block;
+  width: 100%;
+  /* The cover art is authored at 1600 × 600. */
+  aspect-ratio: 8 / 3;
+  object-fit: cover;
+}
+
+.gift-card-item__cover--empty {
+  background: var(--color-secondary, #f3f4f6);
+}
+
+.gift-card-item__body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: 1rem 1.125rem 1.125rem;
+}
+
+.gift-card-item__text {
+  flex: 1;
+}
+
+.gift-card-item__name {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0;
+}
+
+.gift-card-item__price {
+  font-size: 1.375rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0.25rem 0 0;
+}
+
+.gift-card-item__bonus {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-primary);
+  margin: 0.375rem 0 0;
+}
+
+.gift-card-item__description {
+  font-size: 0.8125rem;
+  color: #6b7280;
+  margin: 0.5rem 0 0;
+}
+
+.gift-card-item__sale-end {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #b45309;
+  margin: 0.5rem 0 0;
+}
+
+.gift-card-item__buy {
+  /* The text block above takes the slack (`flex: 1`), so the button lands at
+     the bottom and the buttons line up across cards whose text runs to
+     different lengths — while this margin still guarantees a gap. */
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  padding-bottom: 0.875rem;
+  margin-bottom: 0;
+  border: none;
+  border-radius: 0.5rem;
+  background: var(--color-primary);
+  color: var(--color-white, #fff);
+  font-weight: 700;
+  font-size: 0.9375rem;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.gift-card-item__buy:not(:disabled):hover {
+  opacity: 0.88;
+}
+
+.gift-card-item__buy:disabled {
+  background: #9ca3af;
+  cursor: not-allowed;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gift-card-item,
+  .gift-card-item:hover:not(.gift-card-item--sold-out) {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Step two: the chosen card, above the form                           */
+/* ------------------------------------------------------------------ */
+
+.gift-card-chosen {
+  border: 1px solid #e5e7eb;
+  border-radius: 0.875rem;
+  background: #fafafa;
+  padding: 0.875rem;
+  margin-bottom: 1.5rem;
+}
+
+.gift-card-chosen__row {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+  flex-wrap: wrap;
+}
+
+.gift-card-chosen__cover {
+  width: 7.5rem;
+  aspect-ratio: 8 / 3;
+  object-fit: cover;
+  border-radius: 0.5rem;
+  display: block;
+  flex-shrink: 0;
+}
+
+.gift-card-chosen__info {
+  flex: 1;
+  /* Without this a long type name refuses to wrap and pushes "Cambiar" off
+     the row on a phone. */
+  min-width: 0;
+}
+
+.gift-card-chosen__label {
+  font-size: 0.7rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #6b7280;
+  margin: 0;
+}
+
+.gift-card-chosen__name {
+  font-size: 1rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0.125rem 0 0;
+}
+
+.gift-card-chosen__price {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: #111827;
+  margin: 0.125rem 0 0;
+}
+
+.gift-card-chosen__change {
+  background: none;
+  border: 1px solid #d1d5db;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #111827;
+  cursor: pointer;
+}
+
+.gift-card-chosen__change:hover {
+  background: #f3f4f6;
+}
+
+.gift-card-chosen__amount {
+  margin-top: 0.875rem;
+}
+
+.gift-card-chosen__amount-label {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: 0.375rem;
+}

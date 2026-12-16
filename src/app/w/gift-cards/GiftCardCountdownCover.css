@@ -305,42 +305,9 @@
 }
 
 /**
- * One column on a phone, two from desktop.
- *
- * The picker is first in the DOM because that is the order the purchase
- * happens in — choose the card, then say who you are — and on a narrow
- * screen that is exactly the order it should read in. Desktop keeps the same
- * DOM and only moves it into the right-hand column with `grid-column`, so
- * the tab order never stops matching what is on screen.
+ * The form is a single column now: the cards moved out to their own step, so
+ * there is no side lane left to balance against.
  */
 .gift-card-form__grid {
-  display: grid;
-  gap: 1.5rem;
-}
-
-@media (min-width: 1024px) {
-  .gift-card-form__grid {
-    /* A fixed lane for the cards, everything else to the form: the cards
-       have their own ceiling now, so handing them a fraction of the width
-       only padded them out while the inputs stayed cramped. */
-    grid-template-columns: minmax(0, 24rem) minmax(0, 1fr);
-    gap: 2.5rem;
-    /* Required for the sticky column: stretched items have nothing to
-       scroll within. */
-    align-items: start;
-  }
-
-  .gift-card-form__aside {
-    grid-column: 1;
-    grid-row: 1;
-    /* The short column is the one that sticks: the cards stay in view while
-       the long form on the right scrolls past them. */
-    position: sticky;
-    top: calc(var(--nav-height, 60px) + 1rem);
-  }
-
-  .gift-card-form__main {
-    grid-column: 2;
-    grid-row: 1;
-  }
+  display: block;
 }
