@@ -13,8 +13,16 @@
  * the two ever disagree the backend wins and the page simply shows no types.
  */
 
-/** 18 December 2026, 00:00 in Bolivia. Sales open. */
-export const CAMPAIGN_OPENS_AT = Date.parse('2026-12-18T00:00:00-04:00');
+/**
+ * 18 December 2026, 00:00 in Bolivia. Sales open.
+ *
+ * TEMPORARY — brought forward to 16/12 17:30 so the team can run a live
+ * purchase test. **Put the 18th back before this ships**: the line below is
+ * the real one.
+ *
+ * export const CAMPAIGN_OPENS_AT = Date.parse('2026-12-18T00:00:00-04:00');
+ */
+export const CAMPAIGN_OPENS_AT = Date.parse('2026-12-16T17:30:00-04:00');
 
 /**
  * 21 December 2026, 00:00 in Bolivia — the instant after 20 December

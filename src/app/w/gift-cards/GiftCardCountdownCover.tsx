@@ -9,9 +9,9 @@ import {
 } from '@/shared/config/giftCardCampaign';
 import './GiftCardCountdownCover.css';
 
-/** The artwork is 1877 × 981; these keep its ratio so nothing is cropped. */
-const WIDTH = 1877;
-const HEIGHT = 981;
+/** The artwork is 1408 × 736 — the same 1.913 ratio the stylesheet assumes. */
+const WIDTH = 1408;
+const HEIGHT = 736;
 
 interface Remaining {
   days: number;
