@@ -78,7 +78,7 @@ export const GiftCardCountdownCover: React.FC<GiftCardCountdownCoverProps> = ({
           // fetching early.
           priority
           className="gift-card-cover__image"
-          sizes="(max-width: 1152px) 100vw, 1152px"
+          sizes="100vw"
         />
       </div>
 

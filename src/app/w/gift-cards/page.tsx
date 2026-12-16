@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import NavBar from '@/components/nav/NavBar';
+import Footer from '@/components/Footer';
 import GoogleLoginButton from '@/components/GoogleLoginButton';
 import GiftCardQRModal from '@/components/GiftCardQRModal';
 import GiftCardCardPaymentModal from '@/components/GiftCardCardPaymentModal';
@@ -380,6 +381,7 @@ export default function GiftCardsPurchasePage() {
       >
         <NavBar dynamicTransparent={false} />
         <GiftCardCountdownCover phase={phase} now={now} />
+        <Footer />
       </div>
     );
   }
@@ -413,6 +415,7 @@ export default function GiftCardsPurchasePage() {
             momento. Recarga la página e intenta de nuevo.
           </p>
         </div>
+        <Footer />
       </div>
     );
   }
@@ -427,6 +430,7 @@ export default function GiftCardsPurchasePage() {
         >
           <p style={{ color: '#6b7280', maxWidth: '28rem' }}>{configError}</p>
         </div>
+        <Footer />
       </div>
     );
   }
@@ -468,6 +472,7 @@ export default function GiftCardsPurchasePage() {
             </p>
           </div>
         </div>
+        <Footer />
       </div>
     );
   }
@@ -513,6 +518,7 @@ export default function GiftCardsPurchasePage() {
             </p>
           )}
         </div>
+        <Footer />
       </div>
     );
   }
@@ -1148,6 +1154,10 @@ export default function GiftCardsPurchasePage() {
             </div>
           </div>
         </form>
+      </div>
+
+      <div className="gift-card-page__content">
+        <Footer />
       </div>
 
       {pendingCard && (
