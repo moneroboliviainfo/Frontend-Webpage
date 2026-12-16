@@ -30,6 +30,7 @@ import {
   type GiftCard,
 } from '@/services/giftCardService';
 import GiftCardShareActions from '../GiftCardShareActions';
+import { formatPhone } from '@/utils/phoneNumber';
 
 const ProfileNavBarDialog: React.FC<{
   open: boolean;
@@ -554,6 +555,16 @@ const ProfileNavBarDialog: React.FC<{
                         >
                           {label}
                         </p>
+                        {giftCard.phone && (
+                          <p
+                            className="text-gray-500"
+                            style={{ fontSize: '12px', marginTop: '2px' }}
+                          >
+                            {/* The number the store uses to send the card over
+                                WhatsApp — shown so a wrong one gets noticed. */}
+                            Enviada al {formatPhone(giftCard.phone)}
+                          </p>
+                        )}
                         <GiftCardShareActions
                           shareUrl={giftCard.shareUrl}
                           recipientName={giftCard.recipientName}

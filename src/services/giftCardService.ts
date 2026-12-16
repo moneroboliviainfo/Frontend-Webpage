@@ -26,6 +26,13 @@ export interface GiftCardType {
   bonusMin: string | null;
   bonusMax: string | null;
   soldOut: boolean;
+  /**
+   * Last day this type is on sale (`YYYY-MM-DD`), or `null` when it is
+   * permanent. The config only ever returns types on sale today — the backend
+   * filters by date — so this is for telling the customer a season is ending,
+   * not for deciding what to show.
+   */
+  saleEndDate: string | null;
   /** The artwork shown while choosing. `null` = no cover uploaded yet. */
   coverImageUrl: string | null;
 }
@@ -121,6 +128,11 @@ export interface GiftCard {
   cancelledAt: string | null;
   branch: { id: number; name: string };
   email: string | null;
+  /**
+   * Normalised by the backend (`59170012345`). `null` only on cards sold
+   * before it became required on 2026-12-15.
+   */
+  phone: string | null;
   /** Who it is for, who it is from, and the note. `null` when not filled in. */
   recipientName: string | null;
   senderName: string | null;
@@ -157,6 +169,12 @@ export interface BuyGiftCardInput {
   // Where the card is emailed. Required for a guest; a logged-in customer
   // defaults to their account email on the backend.
   email?: string;
+  /**
+   * **Required since 2026-12-15** — without it the sale answers `400`. Send it
+   * normalised (`normalizePhone`): the store uses it to send the card over
+   * WhatsApp.
+   */
+  phone: string;
   /** Optional personalisation, printed on the card image and in the email. */
   recipientName?: string;
   senderName?: string;

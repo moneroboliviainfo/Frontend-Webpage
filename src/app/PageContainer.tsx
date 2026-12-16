@@ -24,6 +24,7 @@ const QrIcon: React.FC<{ style?: React.CSSProperties }> = ({ style }) => (
 );
 
 import ImageSlider from '@/components/ImageSlider/ImageSlider';
+import GiftCardHeroButton from '@/components/GiftCardHeroButton';
 import CategorySliderWithImages from '@/components/CategorySliderWithImages';
 import ClothesSlider from '@/components/ClothesSlider';
 import GenderCrossSellSection from '@/components/GenderCrossSellSection';
@@ -137,6 +138,10 @@ const PageContainer: React.FC<PageContainerProps> = ({ gender = 'women' }) => {
               </div>
             )}
           </div>
+
+          {/* Sits over the slider, top-right. Outside the `inset-0` wrapper so
+              a slide change never re-renders or covers it. */}
+          <GiftCardHeroButton />
         </div>
       </div>
       <div style={{ backgroundColor: 'var(--color-secondary)' }}>

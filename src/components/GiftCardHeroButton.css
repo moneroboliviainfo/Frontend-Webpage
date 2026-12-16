@@ -1,0 +1,44 @@
+/**
+ * Gentle bob so the button catches the eye without demanding it.
+ *
+ * Transform only — animating `top` would lay the page out again on every
+ * frame, and this sits over a slider that is already doing work.
+ */
+@keyframes gift-card-hero-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.gift-card-hero-button {
+  animation: gift-card-hero-float 3.2s ease-in-out infinite;
+  /* No shadow, no radius, no background: the artwork is a transparent PNG and
+     any of those would draw the rectangle of its box instead of its shape. */
+  will-change: transform;
+}
+
+.gift-card-hero-button__image {
+  display: block;
+  width: 100%;
+  height: auto;
+  transition: transform 0.2s ease;
+}
+
+.gift-card-hero-button:hover .gift-card-hero-button__image {
+  transform: scale(1.05);
+}
+
+/* Someone who asked the system for less movement gets a button that sits
+   still — it is decoration, not information. */
+@media (prefers-reduced-motion: reduce) {
+  .gift-card-hero-button {
+    animation: none;
+  }
+  .gift-card-hero-button__image {
+    transition: none;
+  }
+}

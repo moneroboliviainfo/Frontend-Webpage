@@ -32,8 +32,15 @@ import {
   type GiftCardType,
 } from '@/services/giftCardService';
 import { formatBs } from '@/shared/lib/formatCurrency';
+import { normalizePhone } from '@/utils/phoneNumber';
 import { BOLIVIA_STATE_CODES } from '@/constants/cybersource';
 import GiftCardTypePicker from './GiftCardTypePicker';
+import GiftCardCountdownCover, {
+  GiftCardBackdrop,
+  GiftCardCountdownStrip,
+} from './GiftCardCountdownCover';
+import { useNow } from '@/hooks/useNow';
+import { campaignPhaseAt } from '@/shared/config/giftCardCampaign';
 
 /** Backend caps, enforced here so a long note is not a round trip to a 400. */
 const MAX_RECIPIENT_NAME = 60;
@@ -122,6 +129,11 @@ export default function GiftCardsPurchasePage() {
   const [showCardModal, setShowCardModal] = useState(false);
 
   const isGuestUser = isGuestEmail(client?.email);
+
+  // `null` on the server and on the very first client render, which is what
+  // keeps hydration matching; the cover then shows with no countdown.
+  const now = useNow();
+  const phase = campaignPhaseAt(now);
 
   // Derived rather than stored: the config is the only source of truth for the
   // catalog, and a stored copy would go stale if it reloaded.
@@ -227,6 +239,18 @@ export default function GiftCardsPurchasePage() {
       newErrors.email = 'Correo inválido';
     }
 
+    // Required by the backend since 2026-12-15: the store sends the card over
+    // WhatsApp to this number, and a missing or malformed one is a plain 400.
+    const phone = normalizePhone(form.phone);
+    if (!phone.ok) {
+      newErrors.phone =
+        phone.problem === 'empty'
+          ? 'El celular es obligatorio'
+          : phone.problem === 'not-mobile'
+            ? 'Un celular boliviano tiene 8 dígitos y empieza con 6 o 7'
+            : 'Revisa el número. Si es de otro país, escríbelo con el + y su código';
+    }
+
     if (form.paymentMethod === 'card_online') {
       if (!form.ciudad.trim()) newErrors.ciudad = 'La ciudad es obligatoria';
       if (!form.direccion.trim())
@@ -250,6 +274,10 @@ export default function GiftCardsPurchasePage() {
     e.preventDefault();
     if (!validate()) return;
     if (!selectedType) return;
+    // Re-narrowed rather than trusted from `validate`: the union only yields a
+    // value on the `ok` branch, and that is the point of it.
+    const phone = normalizePhone(form.phone);
+    if (!phone.ok) return;
     if (!selectedBranch) {
       setSubmitError(
         'No pudimos identificar la tienda. Recarga la página e intenta de nuevo.',
@@ -271,6 +299,9 @@ export default function GiftCardsPurchasePage() {
         payment_type: form.paymentMethod,
         billing: buildBilling(),
         email: form.email.trim() || undefined,
+        // Normalised, not raw: the backend stores `59170012345` and rejects
+        // anything it cannot read that way.
+        phone: phone.value,
         recipientName: form.recipientName.trim() || undefined,
         senderName: form.senderName.trim() || undefined,
         message: form.message.trim() || undefined,
@@ -334,6 +365,24 @@ export default function GiftCardsPurchasePage() {
       console.error('Could not discard the unpaid gift card:', err);
     }
   };
+
+  // ---- Campaign window ----
+
+  // Outside the campaign there is nothing to buy, so the cover is the whole
+  // page: no form, no login prompt, not even the config call's verdict. The
+  // backend enforces the same window on its side (`saleStartDate`), so this
+  // only decides what gets drawn, never whether a sale is allowed.
+  if (phase !== 'open') {
+    return (
+      <div
+        className="min-h-screen bg-white"
+        style={{ paddingTop: 'var(--nav-height, 60px)' }}
+      >
+        <NavBar dynamicTransparent={false} />
+        <GiftCardCountdownCover phase={phase} now={now} />
+      </div>
+    );
+  }
 
   // ---- Loading / blocked states ----
 
@@ -475,10 +524,22 @@ export default function GiftCardsPurchasePage() {
     >
       <NavBar dynamicTransparent={false} />
 
-      <div className="flex justify-center" style={{ padding: '2rem 1rem' }}>
+      {/* Buying is open, so the art becomes the page's backdrop under a white
+          veil and the gift cards sit on top of it. */}
+      <GiftCardBackdrop />
+
+      <div
+        className="gift-card-page__content flex flex-col items-center"
+        style={{ padding: '2rem 1rem' }}
+      >
+        {/* Above the card, not inside it: a dark strip sitting within the
+            white panel read as an error banner. */}
+        <GiftCardCountdownStrip phase={phase} now={now} />
+
         <form
           onSubmit={handleSubmit}
-          style={{ maxWidth: '32rem', width: '100%' }}
+          className="gift-card-form"
+          style={{ maxWidth: '90rem', width: '100%' }}
         >
           <h1
             className="font-bold text-gray-900"
@@ -495,373 +556,148 @@ export default function GiftCardsPurchasePage() {
               : ', sin vencimiento.'}
           </p>
 
-          <GiftCardTypePicker
-            types={config.types}
-            selectedId={selectedType?.id ?? null}
-            onSelect={handleSelectType}
-            amount={form.amount}
-            onAmountChange={(value) => {
-              setForm((prev) => ({ ...prev, amount: value }));
-              setErrors((prev) => ({ ...prev, amount: undefined }));
-            }}
-            typeError={errors.typeId}
-            amountError={errors.amount}
-          />
+          {/* Two columns from desktop: what is being bought on the right,
+              who is buying on the left. On a phone it collapses to one and
+              the picker comes first — you choose the card before filling in
+              anything about yourself. */}
+          <div className="gift-card-form__grid">
+            <aside className="gift-card-form__aside">
+              <GiftCardTypePicker
+                types={config.types}
+                selectedId={selectedType?.id ?? null}
+                onSelect={handleSelectType}
+                amount={form.amount}
+                onAmountChange={(value) => {
+                  setForm((prev) => ({ ...prev, amount: value }));
+                  setErrors((prev) => ({ ...prev, amount: undefined }));
+                }}
+                typeError={errors.typeId}
+                amountError={errors.amount}
+              />
+            </aside>
 
-          {/* Optional, and kept visually quieter than the required fields: a
+            <div className="gift-card-form__main">
+              {/* Optional, and kept visually quieter than the required fields: a
               buyer treating it as a gift fills these, everyone else skips
               past. The backend prints them on the card image and the email. */}
-          <div style={{ marginBottom: '1.25rem' }}>
-            <p
-              style={{
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                marginBottom: '0.125rem',
-              }}
-            >
-              ¿Es un regalo? (opcional)
-            </p>
-            <p
-              style={{
-                fontSize: '0.8rem',
-                color: '#6b7280',
-                marginBottom: '0.625rem',
-              }}
-            >
-              Se imprime en la tarjeta y en el correo.
-            </p>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '1fr 1fr',
-                gap: '0.75rem',
-                marginBottom: '0.75rem',
-              }}
-            >
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    marginBottom: '0.375rem',
-                  }}
-                >
-                  Para
-                </label>
-                <input
-                  type="text"
-                  value={form.recipientName}
-                  onChange={updateField('recipientName')}
-                  maxLength={MAX_RECIPIENT_NAME}
-                  placeholder="María"
-                  style={{
-                    width: '100%',
-                    padding: '0.625rem 0.75rem',
-                    borderRadius: '0.5rem',
-                    border: '1px solid #d1d5db',
-                  }}
-                />
-              </div>
-              <div>
-                <label
-                  style={{
-                    display: 'block',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    marginBottom: '0.375rem',
-                  }}
-                >
-                  De parte de
-                </label>
-                <input
-                  type="text"
-                  value={form.senderName}
-                  onChange={updateField('senderName')}
-                  maxLength={MAX_SENDER_NAME}
-                  placeholder="Juan"
-                  style={{
-                    width: '100%',
-                    padding: '0.625rem 0.75rem',
-                    borderRadius: '0.5rem',
-                    border: '1px solid #d1d5db',
-                  }}
-                />
-              </div>
-            </div>
-
-            <label
-              style={{
-                display: 'block',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                marginBottom: '0.375rem',
-              }}
-            >
-              Mensaje
-            </label>
-            <textarea
-              value={form.message}
-              onChange={updateField('message')}
-              maxLength={MAX_MESSAGE}
-              rows={3}
-              placeholder="¡Feliz Navidad!"
-              style={{
-                width: '100%',
-                padding: '0.625rem 0.75rem',
-                borderRadius: '0.5rem',
-                border: '1px solid #d1d5db',
-                resize: 'vertical',
-                fontFamily: 'inherit',
-              }}
-            />
-            <p
-              style={{
-                fontSize: '0.75rem',
-                color: '#9ca3af',
-                textAlign: 'right',
-                marginTop: '0.25rem',
-              }}
-            >
-              {form.message.length}/{MAX_MESSAGE}
-            </p>
-          </div>
-
-          <div style={{ marginBottom: '1.25rem' }}>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                marginBottom: '0.375rem',
-              }}
-            >
-              Forma de pago
-            </label>
-            <div className="flex" style={{ gap: '0.75rem' }}>
-              {(['qr', 'card_online'] as PaymentMethod[]).map((method) => (
-                <button
-                  key={method}
-                  type="button"
-                  onClick={() =>
-                    setForm((prev) => ({ ...prev, paymentMethod: method }))
-                  }
-                  style={{
-                    flex: 1,
-                    padding: '0.625rem',
-                    borderRadius: '0.5rem',
-                    border:
-                      form.paymentMethod === method
-                        ? '2px solid #111827'
-                        : '1px solid #d1d5db',
-                    background:
-                      form.paymentMethod === method ? '#111827' : '#fff',
-                    color: form.paymentMethod === method ? '#fff' : '#111827',
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                  }}
-                >
-                  {method === 'qr' ? 'QR' : 'Tarjeta'}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '0.75rem',
-              marginBottom: '0.75rem',
-            }}
-          >
-            <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  marginBottom: '0.375rem',
-                }}
-              >
-                CI
-              </label>
-              <input
-                type="text"
-                value={form.ci}
-                onChange={updateField('ci')}
-                style={{
-                  width: '100%',
-                  padding: '0.625rem 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: `1px solid ${errors.ci ? '#dc2626' : '#d1d5db'}`,
-                }}
-              />
-              {errors.ci && (
+              <div style={{ marginBottom: '1.25rem' }}>
                 <p
                   style={{
-                    color: '#dc2626',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.125rem',
+                  }}
+                >
+                  ¿Es un regalo? (opcional)
+                </p>
+                <p
+                  style={{
                     fontSize: '0.8rem',
+                    color: '#6b7280',
+                    marginBottom: '0.625rem',
+                  }}
+                >
+                  Se imprime en la tarjeta y en el correo.
+                </p>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '0.75rem',
+                    marginBottom: '0.75rem',
+                  }}
+                >
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.875rem',
+                        fontWeight: 600,
+                        marginBottom: '0.375rem',
+                      }}
+                    >
+                      Para
+                    </label>
+                    <input
+                      type="text"
+                      value={form.recipientName}
+                      onChange={updateField('recipientName')}
+                      maxLength={MAX_RECIPIENT_NAME}
+                      placeholder="María"
+                      style={{
+                        width: '100%',
+                        padding: '0.625rem 0.75rem',
+                        borderRadius: '0.5rem',
+                        border: '1px solid #d1d5db',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.875rem',
+                        fontWeight: 600,
+                        marginBottom: '0.375rem',
+                      }}
+                    >
+                      De parte de
+                    </label>
+                    <input
+                      type="text"
+                      value={form.senderName}
+                      onChange={updateField('senderName')}
+                      maxLength={MAX_SENDER_NAME}
+                      placeholder="Juan"
+                      style={{
+                        width: '100%',
+                        padding: '0.625rem 0.75rem',
+                        borderRadius: '0.5rem',
+                        border: '1px solid #d1d5db',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.375rem',
+                  }}
+                >
+                  Mensaje
+                </label>
+                <textarea
+                  value={form.message}
+                  onChange={updateField('message')}
+                  maxLength={MAX_MESSAGE}
+                  rows={3}
+                  placeholder="¡Feliz Navidad!"
+                  style={{
+                    width: '100%',
+                    padding: '0.625rem 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: '1px solid #d1d5db',
+                    resize: 'vertical',
+                    fontFamily: 'inherit',
+                  }}
+                />
+                <p
+                  style={{
+                    fontSize: '0.75rem',
+                    color: '#9ca3af',
+                    textAlign: 'right',
                     marginTop: '0.25rem',
                   }}
                 >
-                  {errors.ci}
+                  {form.message.length}/{MAX_MESSAGE}
                 </p>
-              )}
-            </div>
-            <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  marginBottom: '0.375rem',
-                }}
-              >
-                Nombre completo
-              </label>
-              <input
-                type="text"
-                value={form.name}
-                onChange={updateField('name')}
-                style={{
-                  width: '100%',
-                  padding: '0.625rem 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: `1px solid ${errors.name ? '#dc2626' : '#d1d5db'}`,
-                }}
-              />
-              {errors.name && (
-                <p
-                  style={{
-                    color: '#dc2626',
-                    fontSize: '0.8rem',
-                    marginTop: '0.25rem',
-                  }}
-                >
-                  {errors.name}
-                </p>
-              )}
-            </div>
-          </div>
+              </div>
 
-          <div style={{ marginBottom: '0.75rem' }}>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                marginBottom: '0.375rem',
-              }}
-            >
-              Correo{' '}
-              {form.recipientName.trim()
-                ? '(a dónde enviamos la tarjeta)'
-                : isGuestUser
-                  ? '(recibirás la tarjeta aquí)'
-                  : ''}
-            </label>
-            <input
-              type="email"
-              value={form.email}
-              onChange={updateField('email')}
-              style={{
-                width: '100%',
-                padding: '0.625rem 0.75rem',
-                borderRadius: '0.5rem',
-                border: `1px solid ${errors.email ? '#dc2626' : '#d1d5db'}`,
-              }}
-            />
-            {errors.email && (
-              <p
-                style={{
-                  color: '#dc2626',
-                  fontSize: '0.8rem',
-                  marginTop: '0.25rem',
-                }}
-              >
-                {errors.email}
-              </p>
-            )}
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '0.75rem',
-              marginBottom:
-                form.paymentMethod === 'card_online' ? '0.75rem' : '1.5rem',
-            }}
-          >
-            <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  marginBottom: '0.375rem',
-                }}
-              >
-                Teléfono (opcional)
-              </label>
-              <input
-                type="tel"
-                value={form.phone}
-                onChange={updateField('phone')}
-                style={{
-                  width: '100%',
-                  padding: '0.625rem 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: '1px solid #d1d5db',
-                }}
-              />
-            </div>
-            <div>
-              <label
-                style={{
-                  display: 'block',
-                  fontSize: '0.875rem',
-                  fontWeight: 600,
-                  marginBottom: '0.375rem',
-                }}
-              >
-                Complemento (opcional)
-              </label>
-              <input
-                type="text"
-                value={form.complemento}
-                onChange={updateField('complemento')}
-                style={{
-                  width: '100%',
-                  padding: '0.625rem 0.75rem',
-                  borderRadius: '0.5rem',
-                  border: '1px solid #d1d5db',
-                }}
-              />
-            </div>
-          </div>
-
-          {form.paymentMethod === 'card_online' && (
-            <div
-              style={{
-                padding: '1rem',
-                backgroundColor: '#f9fafb',
-                borderRadius: '0.5rem',
-                marginBottom: '1.5rem',
-              }}
-            >
-              <p
-                style={{
-                  fontSize: '0.8rem',
-                  color: '#6b7280',
-                  marginBottom: '0.75rem',
-                }}
-              >
-                El pago con tarjeta necesita tu dirección de facturación.
-              </p>
-              <div style={{ marginBottom: '0.75rem' }}>
+              <div style={{ marginBottom: '1.25rem' }}>
                 <label
                   style={{
                     display: 'block',
@@ -870,26 +706,38 @@ export default function GiftCardsPurchasePage() {
                     marginBottom: '0.375rem',
                   }}
                 >
-                  Departamento
+                  Forma de pago
                 </label>
-                <select
-                  value={form.departamento}
-                  onChange={updateField('departamento')}
-                  style={{
-                    width: '100%',
-                    padding: '0.625rem 0.75rem',
-                    borderRadius: '0.5rem',
-                    border: '1px solid #d1d5db',
-                    background: '#fff',
-                  }}
-                >
-                  {DEPARTAMENTOS.map((dep) => (
-                    <option key={dep} value={dep}>
-                      {dep}
-                    </option>
+                <div className="flex" style={{ gap: '0.75rem' }}>
+                  {(['qr', 'card_online'] as PaymentMethod[]).map((method) => (
+                    <button
+                      key={method}
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({ ...prev, paymentMethod: method }))
+                      }
+                      style={{
+                        flex: 1,
+                        padding: '0.625rem',
+                        borderRadius: '0.5rem',
+                        border:
+                          form.paymentMethod === method
+                            ? '2px solid #111827'
+                            : '1px solid #d1d5db',
+                        background:
+                          form.paymentMethod === method ? '#111827' : '#fff',
+                        color:
+                          form.paymentMethod === method ? '#fff' : '#111827',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {method === 'qr' ? 'QR' : 'Tarjeta'}
+                    </button>
                   ))}
-                </select>
+                </div>
               </div>
+
               <div
                 style={{
                   display: 'grid',
@@ -907,22 +755,20 @@ export default function GiftCardsPurchasePage() {
                       marginBottom: '0.375rem',
                     }}
                   >
-                    Ciudad
+                    CI
                   </label>
                   <input
                     type="text"
-                    value={form.ciudad}
-                    onChange={updateField('ciudad')}
+                    value={form.ci}
+                    onChange={updateField('ci')}
                     style={{
                       width: '100%',
                       padding: '0.625rem 0.75rem',
                       borderRadius: '0.5rem',
-                      border: `1px solid ${
-                        errors.ciudad ? '#dc2626' : '#d1d5db'
-                      }`,
+                      border: `1px solid ${errors.ci ? '#dc2626' : '#d1d5db'}`,
                     }}
                   />
-                  {errors.ciudad && (
+                  {errors.ci && (
                     <p
                       style={{
                         color: '#dc2626',
@@ -930,7 +776,7 @@ export default function GiftCardsPurchasePage() {
                         marginTop: '0.25rem',
                       }}
                     >
-                      {errors.ciudad}
+                      {errors.ci}
                     </p>
                   )}
                 </div>
@@ -943,12 +789,173 @@ export default function GiftCardsPurchasePage() {
                       marginBottom: '0.375rem',
                     }}
                   >
-                    Código postal (opcional)
+                    Nombre completo
                   </label>
                   <input
                     type="text"
-                    value={form.codigoPostal}
-                    onChange={updateField('codigoPostal')}
+                    value={form.name}
+                    onChange={updateField('name')}
+                    style={{
+                      width: '100%',
+                      padding: '0.625rem 0.75rem',
+                      borderRadius: '0.5rem',
+                      border: `1px solid ${errors.name ? '#dc2626' : '#d1d5db'}`,
+                    }}
+                  />
+                  {errors.name && (
+                    <p
+                      style={{
+                        color: '#dc2626',
+                        fontSize: '0.8rem',
+                        marginTop: '0.25rem',
+                      }}
+                    >
+                      {errors.name}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '0.75rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.875rem',
+                    fontWeight: 600,
+                    marginBottom: '0.375rem',
+                  }}
+                >
+                  Correo{' '}
+                  {form.recipientName.trim()
+                    ? '(a dónde enviamos la tarjeta)'
+                    : isGuestUser
+                      ? '(recibirás la tarjeta aquí)'
+                      : ''}
+                </label>
+                <input
+                  type="email"
+                  value={form.email}
+                  onChange={updateField('email')}
+                  style={{
+                    width: '100%',
+                    padding: '0.625rem 0.75rem',
+                    borderRadius: '0.5rem',
+                    border: `1px solid ${errors.email ? '#dc2626' : '#d1d5db'}`,
+                  }}
+                />
+                {errors.email && (
+                  <p
+                    style={{
+                      color: '#dc2626',
+                      fontSize: '0.8rem',
+                      marginTop: '0.25rem',
+                    }}
+                  >
+                    {errors.email}
+                  </p>
+                )}
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: '0.75rem',
+                  marginBottom:
+                    form.paymentMethod === 'card_online' ? '0.75rem' : '1.5rem',
+                }}
+              >
+                <div>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '0.875rem',
+                      fontWeight: 600,
+                      marginBottom: '0.375rem',
+                    }}
+                  >
+                    Celular
+                  </label>
+                  {/* The `+591` sits outside the input rather than inside its
+                  value: typing over a prefix is the classic way these fields
+                  get mangled. A number from another country is still accepted
+                  — written with its own `+` — which is why the hint says so. */}
+                  <div
+                    className="flex items-center"
+                    style={{
+                      borderRadius: '0.5rem',
+                      border: `1px solid ${errors.phone ? '#dc2626' : '#d1d5db'}`,
+                      overflow: 'hidden',
+                    }}
+                  >
+                    {/* Hidden once the customer starts with a `+`: two country
+                    codes on screen at once is worse than none. */}
+                    {!form.phone.trim().startsWith('+') && (
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          padding: '0.625rem 0 0.625rem 0.75rem',
+                          color: '#6b7280',
+                          fontSize: '0.875rem',
+                        }}
+                      >
+                        +591
+                      </span>
+                    )}
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      value={form.phone}
+                      onChange={updateField('phone')}
+                      placeholder="70012345"
+                      aria-label="Celular"
+                      style={{
+                        flex: 1,
+                        padding: '0.625rem 0.75rem',
+                        border: 'none',
+                        outline: 'none',
+                        background: 'transparent',
+                      }}
+                    />
+                  </div>
+                  {errors.phone ? (
+                    <p
+                      style={{
+                        color: '#dc2626',
+                        fontSize: '0.8rem',
+                        marginTop: '0.25rem',
+                      }}
+                    >
+                      {errors.phone}
+                    </p>
+                  ) : (
+                    <p
+                      style={{
+                        color: '#6b7280',
+                        fontSize: '0.8rem',
+                        marginTop: '0.25rem',
+                      }}
+                    >
+                      ¿De otro país? Escríbelo con el + y su código.
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label
+                    style={{
+                      display: 'block',
+                      fontSize: '0.875rem',
+                      fontWeight: 600,
+                      marginBottom: '0.375rem',
+                    }}
+                  >
+                    Complemento (opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={form.complemento}
+                    onChange={updateField('complemento')}
                     style={{
                       width: '100%',
                       padding: '0.625rem 0.75rem',
@@ -958,70 +965,188 @@ export default function GiftCardsPurchasePage() {
                   />
                 </div>
               </div>
-              <div>
-                <label
+
+              {form.paymentMethod === 'card_online' && (
+                <div
                   style={{
-                    display: 'block',
-                    fontSize: '0.875rem',
-                    fontWeight: 600,
-                    marginBottom: '0.375rem',
+                    padding: '1rem',
+                    backgroundColor: '#f9fafb',
+                    borderRadius: '0.5rem',
+                    marginBottom: '1.5rem',
                   }}
                 >
-                  Dirección
-                </label>
-                <input
-                  type="text"
-                  value={form.direccion}
-                  onChange={updateField('direccion')}
-                  style={{
-                    width: '100%',
-                    padding: '0.625rem 0.75rem',
-                    borderRadius: '0.5rem',
-                    border: `1px solid ${
-                      errors.direccion ? '#dc2626' : '#d1d5db'
-                    }`,
-                  }}
-                />
-                {errors.direccion && (
                   <p
                     style={{
-                      color: '#dc2626',
                       fontSize: '0.8rem',
-                      marginTop: '0.25rem',
+                      color: '#6b7280',
+                      marginBottom: '0.75rem',
                     }}
                   >
-                    {errors.direccion}
+                    El pago con tarjeta necesita tu dirección de facturación.
                   </p>
-                )}
-              </div>
+                  <div style={{ marginBottom: '0.75rem' }}>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.875rem',
+                        fontWeight: 600,
+                        marginBottom: '0.375rem',
+                      }}
+                    >
+                      Departamento
+                    </label>
+                    <select
+                      value={form.departamento}
+                      onChange={updateField('departamento')}
+                      style={{
+                        width: '100%',
+                        padding: '0.625rem 0.75rem',
+                        borderRadius: '0.5rem',
+                        border: '1px solid #d1d5db',
+                        background: '#fff',
+                      }}
+                    >
+                      {DEPARTAMENTOS.map((dep) => (
+                        <option key={dep} value={dep}>
+                          {dep}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '1fr 1fr',
+                      gap: '0.75rem',
+                      marginBottom: '0.75rem',
+                    }}
+                  >
+                    <div>
+                      <label
+                        style={{
+                          display: 'block',
+                          fontSize: '0.875rem',
+                          fontWeight: 600,
+                          marginBottom: '0.375rem',
+                        }}
+                      >
+                        Ciudad
+                      </label>
+                      <input
+                        type="text"
+                        value={form.ciudad}
+                        onChange={updateField('ciudad')}
+                        style={{
+                          width: '100%',
+                          padding: '0.625rem 0.75rem',
+                          borderRadius: '0.5rem',
+                          border: `1px solid ${
+                            errors.ciudad ? '#dc2626' : '#d1d5db'
+                          }`,
+                        }}
+                      />
+                      {errors.ciudad && (
+                        <p
+                          style={{
+                            color: '#dc2626',
+                            fontSize: '0.8rem',
+                            marginTop: '0.25rem',
+                          }}
+                        >
+                          {errors.ciudad}
+                        </p>
+                      )}
+                    </div>
+                    <div>
+                      <label
+                        style={{
+                          display: 'block',
+                          fontSize: '0.875rem',
+                          fontWeight: 600,
+                          marginBottom: '0.375rem',
+                        }}
+                      >
+                        Código postal (opcional)
+                      </label>
+                      <input
+                        type="text"
+                        value={form.codigoPostal}
+                        onChange={updateField('codigoPostal')}
+                        style={{
+                          width: '100%',
+                          padding: '0.625rem 0.75rem',
+                          borderRadius: '0.5rem',
+                          border: '1px solid #d1d5db',
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label
+                      style={{
+                        display: 'block',
+                        fontSize: '0.875rem',
+                        fontWeight: 600,
+                        marginBottom: '0.375rem',
+                      }}
+                    >
+                      Dirección
+                    </label>
+                    <input
+                      type="text"
+                      value={form.direccion}
+                      onChange={updateField('direccion')}
+                      style={{
+                        width: '100%',
+                        padding: '0.625rem 0.75rem',
+                        borderRadius: '0.5rem',
+                        border: `1px solid ${
+                          errors.direccion ? '#dc2626' : '#d1d5db'
+                        }`,
+                      }}
+                    />
+                    {errors.direccion && (
+                      <p
+                        style={{
+                          color: '#dc2626',
+                          fontSize: '0.8rem',
+                          marginTop: '0.25rem',
+                        }}
+                      >
+                        {errors.direccion}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {submitError && (
+                <p
+                  style={{
+                    color: '#dc2626',
+                    fontSize: '0.875rem',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  {submitError}
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className="bg-black text-white font-semibold rounded-lg hover:bg-gray-800 transition-colors"
+                style={{
+                  width: '100%',
+                  padding: '0.875rem',
+                  cursor: isSubmitting ? 'default' : 'pointer',
+                  opacity: isSubmitting ? 0.7 : 1,
+                }}
+              >
+                {isSubmitting ? 'Procesando...' : 'Continuar'}
+              </button>
             </div>
-          )}
-
-          {submitError && (
-            <p
-              style={{
-                color: '#dc2626',
-                fontSize: '0.875rem',
-                marginBottom: '1rem',
-              }}
-            >
-              {submitError}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={isSubmitting}
-            className="bg-black text-white font-semibold rounded-lg hover:bg-gray-800 transition-colors"
-            style={{
-              width: '100%',
-              padding: '0.875rem',
-              cursor: isSubmitting ? 'default' : 'pointer',
-              opacity: isSubmitting ? 0.7 : 1,
-            }}
-          >
-            {isSubmitting ? 'Procesando...' : 'Continuar'}
-          </button>
+          </div>
         </form>
       </div>
 

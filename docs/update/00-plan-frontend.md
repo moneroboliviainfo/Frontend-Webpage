@@ -3,7 +3,7 @@
 Este archivo es el **tablero de trabajo**. Los demás `docs/update/*` son el mapa
 del backend (no se editan); acá anotamos qué se hizo, qué falta y en qué orden.
 
-Última revisión: **13/12/2026** (gift cards del 9/12 y 11/12).
+Última revisión: **15/12/2026** (gift cards del 9, 11 y 15/12).
 
 ## Alcance: este repo es solo el storefront
 
@@ -87,6 +87,9 @@ Verificación mínima de cada paso: `pnpm run typecheck` (debe dar 0) y
 | 04 | **Paso de pago web** (`PUT /web-page/orders/:id/payment`): gift card + QR ↔ tarjeta, `nextStep` `qr`/`card`/`done`, y recuperación sin duplicar la orden | `preparePayment` y `resumeOrderPayment` en [`confirmOrder.ts`](../../src/utils/confirmOrder.ts) |
 | 04 | Campo de gift card **antes** del selector de método, y `?giftCard=<token>` precargado desde la página de la tarjeta | [`GiftCardCodeField.tsx`](../../src/app/w/checkout/GiftCardCodeField.tsx), [`checkout/page.tsx`](../../src/app/w/checkout/page.tsx) |
 | 08 | **`facturaDesactualizada`**: aviso "Factura emitida antes del cambio de tu pedido" | [`order-confirmed/page.tsx`](../../src/app/w/checkout/order-confirmed/page.tsx) |
+| 18 §13 | **Celular obligatorio** (15/12) en `POST /web-page/gift-cards`: sin él la venta da `400`. Validado y normalizado a `59170012345` antes de mandarlo | [`phoneNumber.ts`](../../src/utils/phoneNumber.ts), [`gift-cards/page.tsx`](../../src/app/w/gift-cards/page.tsx) |
+| 18 §10.2 | **Tipos de temporada**: `saleEndDate` en el tipo → "Disponible hasta el …". El backend ya filtra los que no se venden hoy, así que el front no filtra nada | [`GiftCardTypePicker.tsx`](../../src/app/w/gift-cards/GiftCardTypePicker.tsx) |
+| 18 §13 | `phone` en "mis gift cards", formateado (`+591 7001 2345`) | [`ProfileNavBarDialog.tsx`](../../src/components/nav/ProfileNavBarDialog.tsx) |
 
 Tres decisiones de ese bloque que no son obvias al leer el código:
 
@@ -100,6 +103,19 @@ Tres decisiones de ese bloque que no son obvias al leer el código:
    orden en mano — reintentar con otro código o pagar sin la gift card.
 3. **La página pública va `noindex`.** El token del enlace vale lo mismo que el
    código: un buscador que lo indexara publicaría el saldo.
+
+De esas tres, **solo la primera está escrita en los docs** ([04:272](04-cart-checkout-payments.md)).
+La segunda es decisión nuestra — el riesgo sí sale del doc, porque crear la
+orden reserva stock 10 minutos ([04:132](04-cart-checkout-payments.md)) — y el
+`noindex` es lectura de "es al portador… solo se le dan al dueño"
+([18 §9](18-gift-cards.md)). Las dos últimas se pueden revertir sin romper el
+contrato del backend; la primera no.
+
+**Lo que el doc del 15/12 sí confirma**: el botón de compartir del cliente va
+armado en el front con `https://wa.me/?text=` + `shareUrl`, **sin número**
+([18 §13](18-gift-cards.md)) — que es lo que hace
+[`GiftCardShareActions`](../../src/components/GiftCardShareActions.tsx). El
+envío automático al celular guardado es del POS, no nuestro.
 
 
 Dos de estos no eran mejoras, eran **reparaciones**: sin `branchId`,
@@ -347,6 +363,9 @@ Nada de esto se puede probar hasta que el backend despliegue el bloque del 9 y
 - [ ] D-6. Con "Para" llenado, la etiqueta del correo cambia a "(a dónde enviamos la tarjeta)".
 - [ ] D-7. Config con `enabled: true` pero `types: []` → pantalla de "no disponibles", sin formulario.
 - [ ] D-8. El body de `POST /web-page/gift-cards` trae `typeId` y **no** trae `amount` en un tipo fijo. (Cortar antes de pagar.)
+- [ ] D-8b. **Celular obligatorio**: enviar vacío lo marca en rojo; `12345678` dice que empieza con 6 o 7; `70012345` pasa y el body lleva `phone: "59170012345"` (no lo tipeado).
+- [ ] D-8c. Escribir `+54 9 11 1234-5678`: desaparece el prefijo `+591` y el body lleva `5491112345678`.
+- [ ] D-8d. Un tipo de temporada muestra "Disponible hasta el …" con **el día correcto** (ojo con la zona horaria: `saleEndDate` es un día, no un instante).
 
 **Página pública de la tarjeta**
 - [ ] D-9. `/w/gift-cards/v/<token>` abre **sin sesión** (probar en ventana privada).
@@ -369,7 +388,7 @@ Nada de esto se puede probar hasta que el backend despliegue el bloque del 9 y
 - [ ] D-24. Checkout internacional (FedEx): el campo de gift card **no aparece**.
 
 **Mis gift cards y confirmación**
-- [ ] D-25. "Mis gift cards" muestra `value` (no `amount`), el bono y el tipo.
+- [ ] D-25. "Mis gift cards" muestra `value` (no `amount`), el bono, el tipo y el celular formateado (`+591 7001 2345`).
 - [ ] D-26. "Compartir" abre WhatsApp con el enlace; "Ver tarjeta" abre la página pública.
 - [ ] D-27. Una `pending_payment` **no** muestra compartir.
 - [ ] D-28. `/w/gift-cards/confirmed` muestra la imagen, el bono ya sorteado y el compartir.
