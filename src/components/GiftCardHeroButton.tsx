@@ -9,6 +9,19 @@ import './GiftCardHeroButton.css';
 const WIDTH = 300;
 const HEIGHT = 200;
 
+const artwork = (sizes: string) => (
+  <Image
+    src="/logos/botongifcard1.png"
+    alt="Compra tus gift cards"
+    width={WIDTH}
+    height={HEIGHT}
+    // No `priority`: whatever sits behind it is the real first paint, and
+    // this would only compete for the same early bandwidth.
+    className="gift-card-hero-button__image"
+    sizes={sizes}
+  />
+);
+
 /**
  * Shortcut to the gift card shop, floating over the top-right of the hero.
  *
@@ -40,17 +53,27 @@ const GiftCardHeroButton: React.FC = () => (
       lineHeight: 0,
     }}
   >
-    <Image
-      src="/logos/botongifcard1.png"
-      alt="Compra tus gift cards"
-      width={WIDTH}
-      height={HEIGHT}
-      // No `priority`: the slider behind it is the real first paint, and this
-      // would only compete for the same early bandwidth.
-      className="gift-card-hero-button__image"
-      sizes="(max-width: 640px) 180px, (max-width: 1024px) 240px, 300px"
-    />
+    {artwork('(max-width: 640px) 180px, (max-width: 1024px) 240px, 300px')}
   </Link>
+);
+
+/**
+ * The same artwork as a sign rather than a shortcut, for the gift card page
+ * itself.
+ *
+ * Deliberately **not** a link: it sits on the very page it would lead to, and
+ * a control that does nothing is worse than a picture. So no anchor, no
+ * button, no hover — `aria-hidden` keeps it out of the reading order too,
+ * since the heading beneath already says where the visitor is. It keeps the
+ * float, which is what makes it recognisably the same element.
+ */
+export const GiftCardHeroSign: React.FC = () => (
+  <div
+    aria-hidden="true"
+    className="gift-card-hero-button gift-card-hero-button--sign"
+  >
+    {artwork('(max-width: 640px) 200px, (max-width: 1024px) 260px, 320px')}
+  </div>
 );
 
 export default GiftCardHeroButton;

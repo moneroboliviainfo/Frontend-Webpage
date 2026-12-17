@@ -35,6 +35,12 @@ import {
 import { formatBs } from '@/shared/lib/formatCurrency';
 import { normalizePhone } from '@/utils/phoneNumber';
 import { BOLIVIA_STATE_CODES } from '@/constants/cybersource';
+import {
+  TIPOS_DOCUMENTO_IDENTIDAD,
+  CODIGO_CI,
+  aceptaComplemento,
+  etiquetaNumeroDocumento,
+} from '@/constants/tiposDocumentoIdentidad';
 import GiftCardCatalog from './GiftCardCatalog';
 import './GiftCardPage.css';
 import GiftCardChosenSummary from './GiftCardChosenSummary';
@@ -63,6 +69,8 @@ interface FormState {
   amount: string;
   paymentMethod: PaymentMethod;
   ci: string;
+  /** SIAT code of the document in `ci`. 1 = CI, 5 = NIT, … */
+  codigoTipoDocumentoIdentidad: number;
   name: string;
   email: string;
   phone: string;
@@ -84,6 +92,7 @@ const INITIAL_FORM: FormState = {
   amount: '',
   paymentMethod: 'qr',
   ci: '',
+  codigoTipoDocumentoIdentidad: CODIGO_CI,
   name: '',
   email: '',
   phone: '',
@@ -257,7 +266,11 @@ export default function GiftCardsPurchasePage() {
       }
     }
 
-    if (!form.ci.trim()) newErrors.ci = 'El CI es obligatorio';
+    if (!form.ci.trim()) {
+      newErrors.ci = `El ${etiquetaNumeroDocumento(
+        form.codigoTipoDocumentoIdentidad,
+      )} es obligatorio`;
+    }
     if (!form.name.trim()) newErrors.name = 'El nombre es obligatorio';
 
     if (isGuestUser && !form.email.trim()) {
@@ -294,7 +307,7 @@ export default function GiftCardsPurchasePage() {
   const buildBilling = () => ({
     ci: form.ci.trim(),
     name: form.name.trim(),
-    codigoTipoDocumentoIdentidad: 1,
+    codigoTipoDocumentoIdentidad: form.codigoTipoDocumentoIdentidad,
     email: form.email.trim() || undefined,
     phone: form.phone.trim() || undefined,
     complemento: form.complemento.trim() || undefined,
@@ -398,11 +411,25 @@ export default function GiftCardsPurchasePage() {
 
   // ---- Campaign window ----
 
+  /**
+   * Someone who already started is not thrown out when the window shuts.
+   *
+   * The clock ticks every second, so without this a customer holding the QR
+   * at 23:59:59 had the whole page replaced by "la venta terminó" at
+   * 00:00:00, with the modal unmounted and the payment lost mid-flight. The
+   * backend takes the opposite view and says so: a gift card created inside
+   * the season "se puede seguir pagando después de que termine […]: la venta
+   * empezó a tiempo" (doc 18 §10.2). Someone merely browsing the catalog
+   * does get the closed screen — they had not started anything.
+   */
+  const purchaseInProgress =
+    pendingCard !== null || showQRModal || showCardModal || step === 'form';
+
   // Outside the campaign there is nothing to buy, so the cover is the whole
   // page: no form, no login prompt, not even the config call's verdict. The
   // backend enforces the same window on its side (`saleStartDate`), so this
   // only decides what gets drawn, never whether a sale is allowed.
-  if (phase !== 'open') {
+  if (phase !== 'open' && !purchaseInProgress) {
     return (
       <div
         className="gift-card-page bg-white"
@@ -571,6 +598,16 @@ export default function GiftCardsPurchasePage() {
             white panel read as an error banner. */}
         <GiftCardCountdownStrip phase={phase} now={now} />
 
+        {/* Only reachable through `purchaseInProgress`: the window closed
+            while this customer was still in it. Saying so beats letting them
+            wonder why the countdown vanished. */}
+        {phase !== 'open' && (
+          <div className="gift-card-late-notice">
+            La venta de gift cards de Navidad terminó, pero puedes completar
+            esta compra.
+          </div>
+        )}
+
         {/* Step one: the whole range, on screen, before anything is asked. */}
         {step === 'choose' && (
           <GiftCardCatalog
@@ -697,14 +734,14 @@ export default function GiftCardsPurchasePage() {
                       marginBottom: '0.375rem',
                     }}
                   >
-                    Mensaje
+                    Dedicale algunas palabras 
                   </label>
                   <textarea
                     value={form.message}
                     onChange={updateField('message')}
                     maxLength={MAX_MESSAGE}
                     rows={3}
-                    placeholder="¡Feliz Navidad!"
+                    placeholder="Ej.: ¡Feliz Navidad, María! Que lo disfrutes mucho."
                     style={{
                       width: '100%',
                       padding: '0.625rem 0.75rem',
@@ -776,14 +813,33 @@ export default function GiftCardsPurchasePage() {
                   </div>
                 </div>
 
-                <div
-                  className="gift-card-form__pair"
+                <h2
+                  className="font-semibold text-gray-900"
                   style={{
+                    fontSize: '1rem',
+                    marginTop: '0.5rem',
+                    marginBottom: '0.25rem',
+                  }}
+                >
+                  Datos de facturación
+                </h2>
+                <p
+                  style={{
+                    color: '#6b7280',
+                    fontSize: '0.8125rem',
                     marginBottom: '0.75rem',
                   }}
                 >
+                  Con estos datos se emite la factura de tu gift card.
+                </p>
+
+                <div
+                  className="gift-card-form__pair"
+                  style={{ marginBottom: '0.75rem' }}
+                >
                   <div>
                     <label
+                      htmlFor="gift-card-doc-type"
                       style={{
                         display: 'block',
                         fontSize: '0.875rem',
@@ -791,9 +847,57 @@ export default function GiftCardsPurchasePage() {
                         marginBottom: '0.375rem',
                       }}
                     >
-                      CI
+                      Tipo de documento
+                    </label>
+                    <select
+                      id="gift-card-doc-type"
+                      value={form.codigoTipoDocumentoIdentidad}
+                      onChange={(e) => {
+                        const codigo = Number(e.target.value);
+                        setForm((prev) => ({
+                          ...prev,
+                          codigoTipoDocumentoIdentidad: codigo,
+                          // The complement belongs to a CI and nothing else,
+                          // so it is dropped rather than quietly sent with a
+                          // passport.
+                          complemento: aceptaComplemento(codigo)
+                            ? prev.complemento
+                            : '',
+                        }));
+                        setErrors((prev) => ({ ...prev, ci: undefined }));
+                      }}
+                      style={{
+                        width: '100%',
+                        padding: '0.625rem 0.75rem',
+                        borderRadius: '0.5rem',
+                        border: '1px solid #d1d5db',
+                        background: '#fff',
+                      }}
+                    >
+                      {TIPOS_DOCUMENTO_IDENTIDAD.map((tipo) => (
+                        <option key={tipo.codigo} value={tipo.codigo}>
+                          {tipo.sigla} - {tipo.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="gift-card-doc-number"
+                      style={{
+                        display: 'block',
+                        fontSize: '0.875rem',
+                        fontWeight: 600,
+                        marginBottom: '0.375rem',
+                      }}
+                    >
+                      Número de{' '}
+                      {etiquetaNumeroDocumento(
+                        form.codigoTipoDocumentoIdentidad,
+                      )}
                     </label>
                     <input
+                      id="gift-card-doc-number"
                       type="text"
                       value={form.ci}
                       onChange={updateField('ci')}
@@ -816,8 +920,14 @@ export default function GiftCardsPurchasePage() {
                       </p>
                     )}
                   </div>
-                  <div>
+                </div>
+
+                {/* Right beside the document it belongs to, and only for a
+                    CI - the SIN has no complement for any other type. */}
+                {aceptaComplemento(form.codigoTipoDocumentoIdentidad) && (
+                  <div style={{ marginBottom: '0.75rem' }}>
                     <label
+                      htmlFor="gift-card-complemento"
                       style={{
                         display: 'block',
                         fontSize: '0.875rem',
@@ -825,31 +935,59 @@ export default function GiftCardsPurchasePage() {
                         marginBottom: '0.375rem',
                       }}
                     >
-                      Nombre completo
+                      Complemento (opcional)
                     </label>
                     <input
+                      id="gift-card-complemento"
                       type="text"
-                      value={form.name}
-                      onChange={updateField('name')}
+                      value={form.complemento}
+                      onChange={updateField('complemento')}
+                      placeholder="Solo si tu CI lo tiene"
                       style={{
                         width: '100%',
                         padding: '0.625rem 0.75rem',
                         borderRadius: '0.5rem',
-                        border: `1px solid ${errors.name ? '#dc2626' : '#d1d5db'}`,
+                        border: '1px solid #d1d5db',
                       }}
                     />
-                    {errors.name && (
-                      <p
-                        style={{
-                          color: '#dc2626',
-                          fontSize: '0.8rem',
-                          marginTop: '0.25rem',
-                        }}
-                      >
-                        {errors.name}
-                      </p>
-                    )}
                   </div>
+                )}
+
+                <div style={{ marginBottom: '0.75rem' }}>
+                  <label
+                    htmlFor="gift-card-billing-name"
+                    style={{
+                      display: 'block',
+                      fontSize: '0.875rem',
+                      fontWeight: 600,
+                      marginBottom: '0.375rem',
+                    }}
+                  >
+                    Nombre completo / Razón social
+                  </label>
+                  <input
+                    id="gift-card-billing-name"
+                    type="text"
+                    value={form.name}
+                    onChange={updateField('name')}
+                    style={{
+                      width: '100%',
+                      padding: '0.625rem 0.75rem',
+                      borderRadius: '0.5rem',
+                      border: `1px solid ${errors.name ? '#dc2626' : '#d1d5db'}`,
+                    }}
+                  />
+                  {errors.name && (
+                    <p
+                      style={{
+                        color: '#dc2626',
+                        fontSize: '0.8rem',
+                        marginTop: '0.25rem',
+                      }}
+                    >
+                      {errors.name}
+                    </p>
+                  )}
                 </div>
 
                 <div style={{ marginBottom: '0.75rem' }}>
@@ -893,7 +1031,6 @@ export default function GiftCardsPurchasePage() {
                 </div>
 
                 <div
-                  className="gift-card-form__pair"
                   style={{
                     marginBottom:
                       form.paymentMethod === 'card_online'
@@ -976,29 +1113,6 @@ export default function GiftCardsPurchasePage() {
                         ¿De otro país? Escríbelo con el + y su código.
                       </p>
                     )}
-                  </div>
-                  <div>
-                    <label
-                      style={{
-                        display: 'block',
-                        fontSize: '0.875rem',
-                        fontWeight: 600,
-                        marginBottom: '0.375rem',
-                      }}
-                    >
-                      Complemento (opcional)
-                    </label>
-                    <input
-                      type="text"
-                      value={form.complemento}
-                      onChange={updateField('complemento')}
-                      style={{
-                        width: '100%',
-                        padding: '0.625rem 0.75rem',
-                        borderRadius: '0.5rem',
-                        border: '1px solid #d1d5db',
-                      }}
-                    />
                   </div>
                 </div>
 

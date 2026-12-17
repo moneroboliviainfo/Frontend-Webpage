@@ -1,4 +1,7 @@
 .gift-card-catalog {
+  /* Anchors the decorative sign, which is absolutely positioned so it does
+     not move the heading or the cards. */
+  position: relative;
   width: 100%;
   max-width: 82rem;
   margin: 0 auto;
@@ -173,7 +176,9 @@
 }
 
 .gift-card-chosen__cover {
-  width: 7.5rem;
+  /* Roughly twice what it was: this thumbnail is the product, and at 7.5rem
+     the artwork was unreadable. */
+  width: 14rem;
   aspect-ratio: 8 / 3;
   object-fit: cover;
   border-radius: 0.5rem;
@@ -249,27 +254,32 @@
  * full-width row of its own. Three things abreast simply do not fit, and the
  * one that can move is the button.
  */
+/**
+ * Phone: the card stacks instead of shrinking.
+ *
+ * Side by side there is no width left for a thumbnail worth looking at —
+ * it was 88px, barely a smudge. Stacked, the artwork gets the full row and
+ * the details sit under it.
+ */
 @media (max-width: 560px) {
   .gift-card-chosen {
     padding: 0.75rem;
   }
 
   .gift-card-chosen__cover {
-    width: 5.5rem;
+    width: 100%;
+    /* Capped so it does not dwarf the form on a wide phone. */
+    max-width: 18rem;
+  }
+
+  .gift-card-chosen__info {
+    min-width: 100%;
   }
 
   .gift-card-chosen__change {
     flex: 1 0 100%;
     margin-top: 0.75rem;
     padding: 0.55rem 0.875rem;
-  }
-}
-
-@media (max-width: 360px) {
-  /* Last resort on the smallest phones: the details take the full width and
-     the thumbnail sits above them. */
-  .gift-card-chosen__cover {
-    width: 100%;
   }
 }
 

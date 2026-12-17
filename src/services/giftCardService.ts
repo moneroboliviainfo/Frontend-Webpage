@@ -42,21 +42,22 @@ export const isFreeAmountType = (type: GiftCardType): boolean =>
   type.fixedAmount === null;
 
 /**
- * How the bonus reads to a buyer, or `null` when the type has none.
+ * Whether this type carries a bonus, said without naming a figure.
  *
- * A range cannot be promised as a number: the backend draws it when the card
- * is paid for, so before that the only honest thing to show is the range.
+ * The amounts are deliberately withheld while choosing: a range bonus is not
+ * drawn until the card is paid for, and the store would rather the whole
+ * thing stay a surprise. The real number is revealed once it exists — on the
+ * confirmation screen and in "mis gift cards".
+ *
+ * (The backend doc suggests showing the range here; keeping it hidden is a
+ * decision of the shop, not an oversight.)
  */
 export const describeTypeBonus = (type: GiftCardType): string | null => {
-  const fixed = Number(type.bonusAmount ?? 0);
-  if (fixed > 0) return `+${fixed.toFixed(0)} Bs. de regalo`;
+  const hasBonus =
+    Number(type.bonusAmount ?? 0) > 0 ||
+    (Number(type.bonusMin ?? 0) > 0 && Number(type.bonusMax ?? 0) > 0);
 
-  const min = Number(type.bonusMin ?? 0);
-  const max = Number(type.bonusMax ?? 0);
-  if (min > 0 && max > 0) {
-    return `Bono sorpresa de +${min.toFixed(0)} a +${max.toFixed(0)} Bs.`;
-  }
-  return null;
+  return hasBonus ? '+ Sorpresa' : null;
 };
 
 /** What the card costs, as one line of text. */

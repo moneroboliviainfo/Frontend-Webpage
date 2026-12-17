@@ -7,6 +7,7 @@ import {
   describeTypeSaleEnd,
   type GiftCardType,
 } from '@/services/giftCardService';
+import { GiftCardHeroSign } from '@/components/GiftCardHeroButton';
 import './GiftCardCatalog.css';
 
 interface GiftCardCatalogProps {
@@ -30,6 +31,8 @@ const GiftCardCatalog: React.FC<GiftCardCatalogProps> = ({
   validityMonths,
 }) => (
   <section className="gift-card-catalog">
+    {/* Decoration, not a shortcut: this is the page it would link to. */}
+    <GiftCardHeroSign />
     <h1 className="gift-card-catalog__title">Gift cards Monero</h1>
     <p className="gift-card-catalog__subtitle">
       Válidas en cualquiera de nuestras tiendas físicas

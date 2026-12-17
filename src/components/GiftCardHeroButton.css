@@ -42,3 +42,48 @@
     transition: none;
   }
 }
+
+/**
+ * The non-interactive twin, used on the gift card page itself.
+ *
+ * Absolutely positioned so it costs the layout nothing: the heading and the
+ * cards sit exactly where they would without it. Pulled slightly above the
+ * section so its height is spent in the gap over the heading rather than
+ * reaching down into the first row of cards.
+ *
+ * Desktop only. On a phone there is no margin to the side to put it in — it
+ * would either cover the heading or push the cards down, and the cards are
+ * what the visitor came for.
+ */
+.gift-card-hero-button--sign {
+  display: none;
+  pointer-events: none;
+}
+
+@media (min-width: 1024px) {
+  .gift-card-hero-button--sign {
+    display: block;
+    position: absolute;
+    /* Exactly the gap above the section, so the lift is spent on empty
+       space and never on the countdown strip above it. */
+    top: -1.25rem;
+    right: 0;
+    /* Sized to the height of the heading block (~106px plus the lift): any
+       larger and its lower edge reaches the first row of cards. */
+    width: 180px;
+  }
+}
+
+/* Wider screens leave clear space to the right of the strip, so the sign can
+   be lifted further and grown. */
+@media (min-width: 1280px) {
+  .gift-card-hero-button--sign {
+    top: -3rem;
+    width: 230px;
+  }
+}
+
+/* No hover growth on the sign: it is not a control. */
+.gift-card-hero-button--sign:hover .gift-card-hero-button__image {
+  transform: none;
+}

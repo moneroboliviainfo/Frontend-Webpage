@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { FiDownload } from 'react-icons/fi';
 import { useParams } from 'next/navigation';
 import NavBar from '@/components/nav/NavBar';
 import GiftCardShareActions from '@/components/GiftCardShareActions';
@@ -48,6 +49,8 @@ const GiftCardViewClient: React.FC = () => {
   const [notFound, setNotFound] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadFailed, setDownloadFailed] = useState(false);
 
   useEffect(() => {
     if (!token) return;
@@ -82,6 +85,48 @@ const GiftCardViewClient: React.FC = () => {
     } catch {
       // An insecure context or a browser without the API: the code is written
       // right there to select by hand, so there is nothing to recover from.
+    }
+  };
+
+  /**
+   * Saves the card image to the device.
+   *
+   * Fetched into a blob rather than linked with `download`: the image is
+   * served from the API host, and the `download` attribute is ignored on a
+   * cross-origin link — the browser would navigate to it instead of saving.
+   * The API does send `Access-Control-Allow-Origin` for this site, so the
+   * fetch is allowed and the blob URL is same-origin, which makes `download`
+   * work.
+   *
+   * If anything stops that (an old browser, a blocked fetch), the image is
+   * opened in a new tab instead, where it can still be saved by hand.
+   */
+  const handleDownload = async () => {
+    if (!card?.imageUrl) return;
+
+    setIsDownloading(true);
+    setDownloadFailed(false);
+    try {
+      const response = await fetch(card.imageUrl);
+      if (!response.ok) throw new Error(String(response.status));
+
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = 'gift-card-monero.jpg';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // Revoked on the next tick: revoking immediately can cancel the save
+      // in some browsers before it has read the blob.
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch (err) {
+      console.error('Could not download the gift card image:', err);
+      setDownloadFailed(true);
+      window.open(card.imageUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setIsDownloading(false);
     }
   };
 
@@ -388,21 +433,31 @@ const GiftCardViewClient: React.FC = () => {
         style={{ gap: '1.25rem', flexWrap: 'wrap' }}
       >
         {card.imageUrl && (
-          // Opens the stitched image in a new tab rather than forcing a save:
-          // it is served cross-origin, so `download` would be ignored anyway.
-          <a
-            href={card.imageUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          <button
+            type="button"
+            onClick={handleDownload}
+            disabled={isDownloading}
+            className="flex items-center"
             style={{
+              gap: '0.375rem',
               fontSize: '0.875rem',
               color: 'var(--color-primary)',
               fontWeight: 500,
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              cursor: isDownloading ? 'default' : 'pointer',
               textDecoration: 'underline',
             }}
           >
-            Ver imagen para guardar
-          </a>
+            <FiDownload size={16} />
+            {isDownloading ? 'Descargando...' : 'Descargar imagen'}
+          </button>
+        )}
+        {downloadFailed && (
+          <span style={{ fontSize: '0.8rem', color: '#6b7280' }}>
+            La abrimos en otra pestaña: mantén pulsada la imagen para guardarla.
+          </span>
         )}
         {/* The share link is this very page. Rebuilt from SITE_URL rather
             than read off `window.location`, which renders as `null` on the
