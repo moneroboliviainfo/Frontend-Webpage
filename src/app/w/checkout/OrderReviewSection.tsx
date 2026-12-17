@@ -65,6 +65,8 @@ interface OrderReviewSectionProps {
     itemsTotal: number;
     orderTotal: number;
   }) => React.ReactNode;
+  /** What a gift card will take off, shown as its own line in the totals. */
+  giftCardDiscount?: number;
 }
 
 const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
@@ -87,6 +89,7 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
   orderError = '',
   notice,
   giftCardField,
+  giftCardDiscount = 0,
 }) => {
   // Modal states
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -150,6 +153,7 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
           }}
         >
           <OrderTotalDisplay
+            giftCardDiscount={giftCardDiscount}
             subtotal={subtotalAfterDiscount}
             deliveryCost={finalDeliveryCost}
             total={total}

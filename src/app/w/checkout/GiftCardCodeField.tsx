@@ -16,8 +16,11 @@ interface GiftCardCodeFieldProps {
   disabled?: boolean;
   /** Garments after discounts — the most a gift card can ever cover. */
   itemsTotal?: number;
-  /** Garments plus delivery: what is actually owed. */
-  orderTotal?: number;
+  /**
+   * Reports what the card will take off, so the order totals can show it as
+   * a line of their own. `null` once the code is cleared or changed.
+   */
+  onCoveredChange?: (covers: number | null) => void;
 }
 
 /**
@@ -40,7 +43,7 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
   onChange,
   disabled = false,
   itemsTotal,
-  orderTotal,
+  onCoveredChange,
 }) => {
   const [isOpen, setIsOpen] = useState(value.trim().length > 0);
   const [isChecking, setIsChecking] = useState(false);
@@ -62,6 +65,7 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
     if (lookup || lookupError) {
       setLookup(null);
       setLookupError('');
+      onCoveredChange?.(null);
     }
   };
 
@@ -74,9 +78,15 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
       const result = await lookupGiftCard(normalized.value);
       setLookup(result);
       setCheckedCode(normalized.value);
+      onCoveredChange?.(
+        itemsTotal === undefined
+          ? null
+          : Math.min(Number(result.available), itemsTotal),
+      );
     } catch (err) {
       console.error('Gift card lookup failed:', err);
       setLookup(null);
+      onCoveredChange?.(null);
       setLookupError(
         isApiStatus(err, 429)
           ? 'Demasiadas consultas seguidas. Espera un momento antes de volver a intentar.'
@@ -90,14 +100,6 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
   };
 
   const available = lookup ? Number(lookup.available) : 0;
-  // The card never pays delivery, so what it can cover is capped by the
-  // garments, not by its own balance.
-  const covers =
-    lookup && itemsTotal !== undefined ? Math.min(available, itemsTotal) : null;
-  const left =
-    covers !== null && orderTotal !== undefined
-      ? Math.max(0, orderTotal - covers)
-      : null;
 
   if (!isOpen) {
     return (
@@ -187,7 +189,7 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
               !sendable || alreadyChecked || isChecking ? 'default' : 'pointer',
           }}
         >
-          {isChecking ? 'Consultando...' : 'Consultar'}
+          {isChecking ? 'Aplicando...' : 'Usar gift card'}
         </button>
       </div>
 
@@ -227,17 +229,11 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
             {lookup.typeName ? `Gift card ${lookup.typeName}: ` : 'Gift card: '}
             {formatBs(available, 2)} disponibles
           </p>
-          {covers !== null && left !== null && (
-            <p style={{ margin: '0.25rem 0 0' }}>
-              Se descontarán {formatBs(covers, 2)} de tus prendas. Quedarán{' '}
-              <strong>{formatBs(left, 2)}</strong> por pagar.
-            </p>
-          )}
-          {/* The lookup holds nothing, so this is a forecast. Without saying
-              so, the figure at the payment step can differ and read as a
-              fault. */}
-          <p style={{ margin: '0.375rem 0 0', opacity: 0.85 }}>
-            Es un cálculo aproximado. El monto final se confirma al pagar.
+          {/* The arithmetic lives in the order totals now, as its own
+              "Gift card" and "A pagar" lines — repeating it here was the
+              same sum twice on one screen. */}
+          <p style={{ margin: '0.25rem 0 0' }}>
+            Se descuenta de tu pedido más abajo.
           </p>
         </div>
       ) : (
@@ -265,6 +261,7 @@ const GiftCardCodeField: React.FC<GiftCardCodeFieldProps> = ({
             setLookupError('');
             setCheckedCode('');
             setIsOpen(false);
+            onCoveredChange?.(null);
           }}
           style={{
             background: 'none',

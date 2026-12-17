@@ -493,6 +493,11 @@ const CheckoutPage: React.FC = () => {
     orderId: number;
     message: string;
   } | null>(null);
+  /**
+   * What the looked-up gift card will take off, so the order totals can show
+   * it before anything is charged. Reported by the code field.
+   */
+  const [giftCardPreview, setGiftCardPreview] = useState<number | null>(null);
   /** What a gift card covered, for the QR and card screens to show. */
   const [appliedGiftCard, setAppliedGiftCard] =
     useState<AppliedGiftCard | null>(null);
@@ -2479,6 +2484,7 @@ const CheckoutPage: React.FC = () => {
                           onTermsChange={setHasAcceptedTerms}
                           isCreatingOrder={isCreatingOrder}
                           orderError={orderError}
+                          giftCardDiscount={giftCardPreview ?? 0}
                           giftCardField={
                             // In the review step now, not with the payment
                             // methods: this is where the totals live, which
@@ -2488,12 +2494,12 @@ const CheckoutPage: React.FC = () => {
                             // moving to Cybersource still holds.
                             selectedFedexService
                               ? () => null
-                              : ({ itemsTotal, orderTotal }) => (
+                              : ({ itemsTotal }) => (
                                   <GiftCardCodeField
                                     value={giftCardCode}
                                     onChange={setGiftCardCode}
                                     itemsTotal={itemsTotal}
-                                    orderTotal={orderTotal}
+                                    onCoveredChange={setGiftCardPreview}
                                   />
                                 )
                           }

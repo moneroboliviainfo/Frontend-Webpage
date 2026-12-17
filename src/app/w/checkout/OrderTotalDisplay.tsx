@@ -5,6 +5,14 @@ interface OrderTotalDisplayProps {
   subtotal: number;
   deliveryCost: number;
   total: number;
+  /**
+   * What a gift card will take off, when one has been entered.
+   *
+   * Shown *below* the total rather than folded into it: the order's total
+   * does not change — the invoice is still issued for the full amount — and
+   * what the customer pays now is a separate line.
+   */
+  giftCardDiscount?: number;
   showDeliveryCostMessage?: boolean;
   deliveryCostMessage?: string;
 }
@@ -13,6 +21,7 @@ const OrderTotalDisplay: React.FC<OrderTotalDisplayProps> = ({
   subtotal,
   deliveryCost,
   total,
+  giftCardDiscount = 0,
   showDeliveryCostMessage = false,
   deliveryCostMessage = '',
 }) => {
@@ -68,6 +77,35 @@ const OrderTotalDisplay: React.FC<OrderTotalDisplayProps> = ({
           <span>{formatBs(total, 2)}</span>
         )}
       </div>
+
+      {giftCardDiscount > 0 && !showDeliveryCostMessage && (
+        <>
+          <div
+            className="flex justify-between"
+            style={{
+              fontSize: '0.875rem',
+              color: '#065f46',
+              marginTop: '0.5rem',
+            }}
+          >
+            <span>Gift card:</span>
+            <span>−{formatBs(giftCardDiscount, 2)}</span>
+          </div>
+          <div
+            className="flex justify-between font-bold"
+            style={{
+              fontSize: '1rem',
+              color: '#065f46',
+              paddingTop: '0.5rem',
+              borderTop: '1px solid #e5e7eb',
+              marginTop: '0.5rem',
+            }}
+          >
+            <span>A pagar:</span>
+            <span>{formatBs(Math.max(0, total - giftCardDiscount), 2)}</span>
+          </div>
+        </>
+      )}
     </div>
   );
 };

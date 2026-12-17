@@ -119,6 +119,8 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
   } | null>(null);
   const [appliedGiftCard, setAppliedGiftCard] =
     useState<AppliedGiftCard | null>(null);
+  /** What the looked-up gift card will take off, for the order totals. */
+  const [giftCardPreview, setGiftCardPreview] = useState<number | null>(null);
 
   // Card payment modal state
   const [showCardPayment, setShowCardPayment] = useState(false);
@@ -462,17 +464,18 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
           showConfirmButton={false}
           showBackButton={false}
           showSectionTitles={false}
+          giftCardDiscount={giftCardPreview ?? 0}
           giftCardField={
             // Same place as the desktop review: beside the totals. Left out
             // of a FedEx order, which can only be paid by card and therefore
             // can never carry a gift card.
             onGiftCardCodeChange && !selectedFedexService
-              ? ({ itemsTotal, orderTotal }) => (
+              ? ({ itemsTotal }) => (
                   <GiftCardCodeField
                     value={giftCardCode}
                     onChange={onGiftCardCodeChange}
                     itemsTotal={itemsTotal}
-                    orderTotal={orderTotal}
+                    onCoveredChange={setGiftCardPreview}
                   />
                 )
               : undefined
