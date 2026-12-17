@@ -1,5 +1,4 @@
 import React from 'react';
-import GiftCardCodeField from './GiftCardCodeField';
 
 export type PaymentMethodId = 'qr' | 'card';
 
@@ -14,9 +13,6 @@ interface PaymentMethodSelectionSectionProps {
   onSelect: (method: PaymentMethodId) => void;
   isMobile?: boolean;
   isFedexShipment?: boolean;
-  /** The gift card code typed so far, lifted to the checkout page. */
-  giftCardCode?: string;
-  onGiftCardCodeChange?: (value: string) => void;
 }
 
 const QrIcon: React.FC = () => (
@@ -92,76 +88,57 @@ const PAYMENT_METHOD_OPTIONS: PaymentMethodOption[] = [
 
 export const PaymentMethodSelectionSection: React.FC<
   PaymentMethodSelectionSectionProps
-> = ({
-  onSelect,
-  isMobile = false,
-  isFedexShipment = false,
-  giftCardCode,
-  onGiftCardCodeChange,
-}) => {
+> = ({ onSelect, isMobile = false, isFedexShipment = false }) => {
   // For international (FedEx) shipments, only show card payment
   const availableOptions = isFedexShipment
     ? PAYMENT_METHOD_OPTIONS.filter((option) => option.id === 'card')
     : PAYMENT_METHOD_OPTIONS;
 
   return (
-    <>
-      {/* Above the methods on purpose: see GiftCardCodeField. Left out of a
-          FedEx checkout, where card is the only option and a gift card
-          therefore can never be applied. */}
-      {onGiftCardCodeChange && !isFedexShipment && (
-        <GiftCardCodeField
-          value={giftCardCode ?? ''}
-          onChange={onGiftCardCodeChange}
-        />
-      )}
-      <div className={isMobile ? 'payment-method-list' : 'payment-method-grid'}>
-        {availableOptions.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            onClick={() => onSelect(option.id)}
-            className="payment-method-option"
-          >
-            <span className="payment-method-option__icon">{option.icon}</span>
-            <div className="payment-method-option__content">
-              <span className="payment-method-option__label">
-                {option.label}
-              </span>
-              <span className="payment-method-option__subtitle">
-                {option.id === 'card' && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      gap: '0.5rem',
-                      alignItems: 'center',
-                      marginRight: '0.5rem',
-                    }}
-                  >
-                    <VisaLogo />
-                    <MastercardLogo />
-                  </div>
-                )}
-                {option.subtitle}
-              </span>
-            </div>
-            <span className="payment-method-option__actions">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <path d="M9 18l6-6-6-6" />
-              </svg>
+    <div className={isMobile ? 'payment-method-list' : 'payment-method-grid'}>
+      {availableOptions.map((option) => (
+        <button
+          key={option.id}
+          type="button"
+          onClick={() => onSelect(option.id)}
+          className="payment-method-option"
+        >
+          <span className="payment-method-option__icon">{option.icon}</span>
+          <div className="payment-method-option__content">
+            <span className="payment-method-option__label">{option.label}</span>
+            <span className="payment-method-option__subtitle">
+              {option.id === 'card' && (
+                <div
+                  style={{
+                    display: 'flex',
+                    gap: '0.5rem',
+                    alignItems: 'center',
+                    marginRight: '0.5rem',
+                  }}
+                >
+                  <VisaLogo />
+                  <MastercardLogo />
+                </div>
+              )}
+              {option.subtitle}
             </span>
-          </button>
-        ))}
-      </div>
-    </>
+          </div>
+          <span className="payment-method-option__actions">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              aria-hidden="true"
+            >
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          </span>
+        </button>
+      ))}
+    </div>
   );
 };
 

@@ -64,6 +64,7 @@ import {
   getAvailableCartItems,
 } from '@/utils/checkoutCart';
 import { getFedexRates, buildFedexRecipient } from '@/utils/shippingRates';
+import GiftCardCodeField from './GiftCardCodeField';
 import GiftCardRejectedNotice from './GiftCardRejectedNotice';
 import AppliedGiftCardSummary from './AppliedGiftCardSummary';
 import {
@@ -495,6 +496,18 @@ const CheckoutPage: React.FC = () => {
   /** What a gift card covered, for the QR and card screens to show. */
   const [appliedGiftCard, setAppliedGiftCard] =
     useState<AppliedGiftCard | null>(null);
+  /**
+   * Set when a gift card was applied and the payment screen is being held
+   * back on purpose.
+   *
+   * Without this the order was created, the card applied, the QR generated
+   * and the modal opened in the same instant — so the breakdown rendered
+   * underneath it and nobody ever saw what the card had covered. The modal
+   * only has to wait for one click.
+   */
+  const [pendingPaymentKind, setPendingPaymentKind] = useState<
+    'qr' | 'card' | null
+  >(null);
   const [modalType, setModalType] = useState<'countryCode' | 'country'>(
     'countryCode',
   );
@@ -621,6 +634,15 @@ const CheckoutPage: React.FC = () => {
 
   // Desktop card payment modal state
   const [showDesktopCardModal, setShowDesktopCardModal] = useState(false);
+
+  /** Opens the payment screen that was held back. */
+  const openHeldPayment = () => {
+    const kind = pendingPaymentKind;
+    setPendingPaymentKind(null);
+    if (kind === 'card') setShowDesktopCardModal(true);
+    else if (kind === 'qr') setShowDesktopQRModal(true);
+  };
+
   const [cybersourceOrderId, setCybersourceOrderId] = useState<number | null>(
     null,
   );
@@ -1376,7 +1398,9 @@ const CheckoutPage: React.FC = () => {
         setCreatedOrderId(result.orderId);
         setCybersourceOrderId(result.orderId);
         setCardBilling(result.billing);
-        setShowDesktopCardModal(true);
+        // With a gift card the breakdown gets a moment on screen first.
+        if (result.giftCard) setPendingPaymentKind('card');
+        else setShowDesktopCardModal(true);
         break;
 
       case 'qr':
@@ -1385,7 +1409,8 @@ const CheckoutPage: React.FC = () => {
         setCreatedOrderId(result.orderId);
         setQrImageBase64(result.qr);
         setQrGloss(result.gloss);
-        setShowDesktopQRModal(true);
+        if (result.giftCard) setPendingPaymentKind('qr');
+        else setShowDesktopQRModal(true);
         break;
 
       case 'paid':
@@ -1466,6 +1491,13 @@ const CheckoutPage: React.FC = () => {
 
   const handleConfirmOrder = async () => {
     if (!hasAcceptedTerms) return;
+
+    // The order already exists and is only waiting for the payment screen:
+    // pressing confirm again must open it, never create a second order.
+    if (pendingPaymentKind) {
+      openHeldPayment();
+      return;
+    }
 
     // A refused code left an order behind: act on that one, never create a
     // second reservation for the same garments.
@@ -2395,8 +2427,6 @@ const CheckoutPage: React.FC = () => {
                           onSelect={handlePaymentMethodSelect}
                           isMobile={false}
                           isFedexShipment={!!selectedFedexService}
-                          giftCardCode={giftCardCode}
-                          onGiftCardCodeChange={setGiftCardCode}
                         />
 
                         {/* Back Button */}
@@ -2464,6 +2494,20 @@ const CheckoutPage: React.FC = () => {
                           onTermsChange={setHasAcceptedTerms}
                           isCreatingOrder={isCreatingOrder}
                           orderError={orderError}
+                          giftCardField={
+                            // In the review step now, not with the payment
+                            // methods: this is where the totals live, which
+                            // is what the discount belongs beside. Nothing
+                            // reaches the backend until "Confirmar", so the
+                            // rule that the card must be applied before
+                            // moving to Cybersource still holds.
+                            selectedFedexService ? null : (
+                              <GiftCardCodeField
+                                value={giftCardCode}
+                                onChange={setGiftCardCode}
+                              />
+                            )
+                          }
                           notice={
                             <>
                               <AppliedGiftCardSummary
@@ -3309,8 +3353,6 @@ const CheckoutPage: React.FC = () => {
                   onSelect={handlePaymentMethodSelect}
                   isMobile={true}
                   isFedexShipment={!!selectedFedexService}
-                  giftCardCode={giftCardCode}
-                  onGiftCardCodeChange={setGiftCardCode}
                 />
               </div>
 
@@ -3343,6 +3385,7 @@ const CheckoutPage: React.FC = () => {
             paymentMethod={selectedPaymentMethod ?? 'qr'}
             onSessionExpired={handleSessionExpired}
             giftCardCode={giftCardCode}
+            onGiftCardCodeChange={setGiftCardCode}
           />
 
           {/* Desktop QR Payment Modal */}

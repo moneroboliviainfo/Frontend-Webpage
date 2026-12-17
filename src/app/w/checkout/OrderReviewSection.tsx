@@ -53,6 +53,13 @@ interface OrderReviewSectionProps {
    * which needs its own actions rather than a plain error line.
    */
   notice?: React.ReactNode;
+  /**
+   * The gift card field, rendered just above the totals.
+   *
+   * Passed in rather than imported so this component keeps knowing nothing
+   * about gift cards; the checkout owns the code and what happens to it.
+   */
+  giftCardField?: React.ReactNode;
 }
 
 const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
@@ -74,6 +81,7 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
   isCreatingOrder = false,
   orderError = '',
   notice,
+  giftCardField,
 }) => {
   // Modal states
   const [showTermsModal, setShowTermsModal] = useState(false);
@@ -120,6 +128,8 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
           title="Resumen de la orden:"
         />
       )}
+
+      {giftCardField}
 
       {/* Cart Summary Section - Order Totals */}
       {cartItems.length > 0 && repriceData && (
