@@ -6,11 +6,6 @@ import type { AppliedGiftCard } from '@/utils/confirmOrder';
 
 interface AppliedGiftCardSummaryProps {
   giftCard: AppliedGiftCard | null;
-  /**
-   * Shown as "Continuar al pago" when the payment screen is deliberately
-   * held back so this breakdown can be read first.
-   */
-  onContinue?: () => void;
 }
 
 /**
@@ -23,7 +18,6 @@ interface AppliedGiftCardSummaryProps {
  */
 const AppliedGiftCardSummary: React.FC<AppliedGiftCardSummaryProps> = ({
   giftCard,
-  onContinue,
 }) => {
   if (!giftCard || Number(giftCard.applied) <= 0) return null;
 
@@ -73,26 +67,6 @@ const AppliedGiftCardSummary: React.FC<AppliedGiftCardSummaryProps> = ({
         <span>A pagar ahora</span>
         <strong>{formatBs(giftCard.remaining, 2)}</strong>
       </div>
-
-      {onContinue && (
-        <button
-          type="button"
-          onClick={onContinue}
-          style={{
-            width: '100%',
-            marginTop: '0.875rem',
-            padding: '0.75rem',
-            borderRadius: '0.5rem',
-            border: 'none',
-            background: '#065f46',
-            color: '#fff',
-            fontWeight: 700,
-            cursor: 'pointer',
-          }}
-        >
-          Continuar al pago
-        </button>
-      )}
     </div>
   );
 };

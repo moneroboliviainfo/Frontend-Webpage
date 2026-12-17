@@ -119,22 +119,6 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
   } | null>(null);
   const [appliedGiftCard, setAppliedGiftCard] =
     useState<AppliedGiftCard | null>(null);
-  /**
-   * Set when a gift card was applied and the payment screen is being held
-   * back so the breakdown can be read first — otherwise the modal opened in
-   * the same instant and covered it.
-   */
-  const [pendingPaymentKind, setPendingPaymentKind] = useState<
-    'qr' | 'card' | null
-  >(null);
-
-  /** Opens the payment screen that was held back. */
-  const openHeldPayment = () => {
-    const kind = pendingPaymentKind;
-    setPendingPaymentKind(null);
-    if (kind === 'card') setShowCardPayment(true);
-    else if (kind === 'qr') setShowQRPayment(true);
-  };
 
   // Card payment modal state
   const [showCardPayment, setShowCardPayment] = useState(false);
@@ -157,9 +141,7 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
         setCreatedOrderId(result.orderId);
         setCybersourceOrderId(result.orderId);
         setCardBilling(result.billing);
-        // With a gift card the breakdown gets a moment on screen first.
-        if (result.giftCard) setPendingPaymentKind('card');
-        else setShowCardPayment(true);
+        setShowCardPayment(true);
         break;
 
       case 'qr':
@@ -168,8 +150,7 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
         setCreatedOrderId(result.orderId);
         setQrImageBase64(result.qr);
         setQrGloss(result.gloss);
-        if (result.giftCard) setPendingPaymentKind('qr');
-        else setShowQRPayment(true);
+        setShowQRPayment(true);
         break;
 
       case 'paid':
@@ -258,13 +239,6 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
 
   const handlePayOrder = async () => {
     if (!hasAcceptedTerms) return;
-
-    // The order already exists and is only waiting for the payment screen:
-    // pressing pay again must open it, never create a second order.
-    if (pendingPaymentKind) {
-      openHeldPayment();
-      return;
-    }
 
     // A refused code left an order behind: act on that one, never create a
     // second reservation for the same garments.
@@ -763,10 +737,7 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
         )}
 
         <div style={{ padding: '0 1rem' }}>
-          <AppliedGiftCardSummary
-            giftCard={appliedGiftCard}
-            onContinue={pendingPaymentKind ? openHeldPayment : undefined}
-          />
+          <AppliedGiftCardSummary giftCard={appliedGiftCard} />
         </div>
 
         {giftCardRejection && (

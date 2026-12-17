@@ -496,18 +496,6 @@ const CheckoutPage: React.FC = () => {
   /** What a gift card covered, for the QR and card screens to show. */
   const [appliedGiftCard, setAppliedGiftCard] =
     useState<AppliedGiftCard | null>(null);
-  /**
-   * Set when a gift card was applied and the payment screen is being held
-   * back on purpose.
-   *
-   * Without this the order was created, the card applied, the QR generated
-   * and the modal opened in the same instant — so the breakdown rendered
-   * underneath it and nobody ever saw what the card had covered. The modal
-   * only has to wait for one click.
-   */
-  const [pendingPaymentKind, setPendingPaymentKind] = useState<
-    'qr' | 'card' | null
-  >(null);
   const [modalType, setModalType] = useState<'countryCode' | 'country'>(
     'countryCode',
   );
@@ -634,14 +622,6 @@ const CheckoutPage: React.FC = () => {
 
   // Desktop card payment modal state
   const [showDesktopCardModal, setShowDesktopCardModal] = useState(false);
-
-  /** Opens the payment screen that was held back. */
-  const openHeldPayment = () => {
-    const kind = pendingPaymentKind;
-    setPendingPaymentKind(null);
-    if (kind === 'card') setShowDesktopCardModal(true);
-    else if (kind === 'qr') setShowDesktopQRModal(true);
-  };
 
   const [cybersourceOrderId, setCybersourceOrderId] = useState<number | null>(
     null,
@@ -1398,9 +1378,7 @@ const CheckoutPage: React.FC = () => {
         setCreatedOrderId(result.orderId);
         setCybersourceOrderId(result.orderId);
         setCardBilling(result.billing);
-        // With a gift card the breakdown gets a moment on screen first.
-        if (result.giftCard) setPendingPaymentKind('card');
-        else setShowDesktopCardModal(true);
+        setShowDesktopCardModal(true);
         break;
 
       case 'qr':
@@ -1409,8 +1387,7 @@ const CheckoutPage: React.FC = () => {
         setCreatedOrderId(result.orderId);
         setQrImageBase64(result.qr);
         setQrGloss(result.gloss);
-        if (result.giftCard) setPendingPaymentKind('qr');
-        else setShowDesktopQRModal(true);
+        setShowDesktopQRModal(true);
         break;
 
       case 'paid':
@@ -1491,13 +1468,6 @@ const CheckoutPage: React.FC = () => {
 
   const handleConfirmOrder = async () => {
     if (!hasAcceptedTerms) return;
-
-    // The order already exists and is only waiting for the payment screen:
-    // pressing confirm again must open it, never create a second order.
-    if (pendingPaymentKind) {
-      openHeldPayment();
-      return;
-    }
 
     // A refused code left an order behind: act on that one, never create a
     // second reservation for the same garments.
