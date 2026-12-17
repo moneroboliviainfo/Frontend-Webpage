@@ -4,7 +4,15 @@ De lo más nuevo a lo más viejo. Todo lo de diciembre sale en el **mismo
 despliegue**: cada sección suma sobre la anterior (la del 1/12 es la base).
 Las secciones del 1/12 al 4/12 ya están en producción (desplegadas el 6/12).
 
-## 15 de diciembre — gift card por WhatsApp; tipos permanentes o de temporada (sin commitear)
+## 16 de diciembre — la tarjeta se ve en el chat de WhatsApp; descargar la imagen; QR más fácil para el lector (sin commitear)
+
+| # | Cambio | Impacto en el front | Detalle |
+|---|---|---|---|
+| 1 | `GET /web-page/gift-cards/view/:token` trae **`sharePreview`** (`title`, `description`, `imageUrl`, `imageWidth`, `imageHeight`, `imageType`; `null` si no está activa) y hay un endpoint nuevo y público **`GET /web-page/gift-cards/view/:token/preview`**: la tarjeta achicada (JPEG 800 × 612, ~50 KB) para `og:image` | En la página `/w/gift-cards/v/:token`, poner las **etiquetas Open Graph** con `sharePreview`, **armadas en el servidor** (WhatsApp no ejecuta JavaScript). Así, al mandar el enlace por WhatsApp, la imagen de la tarjeta se ve en el chat. Sin esto se sigue viendo solo el texto con el enlace | [18](18-gift-cards.md) §9, §13.1 |
+| 2 | La imagen acepta **`?download=1`**: la manda como archivo (`gift-card-monero.jpg`) en vez de mostrarla. La página pública y "mis gift cards" traen **`imageDownloadUrl`** ya armada (`null` si no está activa) | Botón "Descargar" = enlace simple a `imageDownloadUrl`. No usar `<a download>` con `imageUrl`: entre dominios el navegador lo ignora y abre la imagen en otra pestaña | [18](18-gift-cards.md) §9 |
+| 3 | **QR más fácil para el lector**: el enlace de las gift cards nuevas usa solo minúsculas y números (el lector teclea el QR y pierde teclas con Shift: se vio un enlace leído sin una "A" y con `@s://`). El backend acepta el enlace aunque el principio llegue cambiado (`@s://`, `/` como `7`) o en mayúsculas (Bloq Mayús). Las de antes siguen funcionando con su enlace | En el buscador del POS, detectar la gift card con la regex tolerante (`/gift-cards.*[A-Za-z0-9_-]{32}\/?$/i`) y juntar lo leído hasta el Enter antes de procesarlo (no tecla por tecla) | [18](18-gift-cards.md) §3 |
+
+## 15 de diciembre — gift card por WhatsApp; tipos permanentes o de temporada
 
 | # | Cambio | Impacto en el front | Detalle |
 |---|---|---|---|
@@ -29,7 +37,7 @@ Las secciones del 1/12 al 4/12 ya están en producción (desplegadas el 6/12).
 | 10 | Docs: dónde ve el cliente su código (correo, página de la tarjeta, "mis gift cards") y botón sugerido **"Usar en la tienda online"** en la página de la tarjeta → checkout con `?giftCard=<token>` (el paso de pago web acepta el token en `giftCard.code`) | Opcional: el cliente no tipea el código | [18](18-gift-cards.md) §9, [04](04-cart-checkout-payments.md) |
 | 11 | **La imagen por partes**: la entera (`imageUrl`) ahora mide 1600 × 1224, con una franja blanca entre portada e información; nuevos **`imageCoverUrl`** / **`imageInfoUrl`** (`.../image?part=cover|info`, 1600 × 600 cada una) en "mis gift cards" y la página de la tarjeta. El correo muestra las dos partes con un espacio del color del correo y adjunta la entera | En la página: mostrar las dos partes con un `gap` (toma el color de la página); descargar/compartir con `imageUrl` | [18](18-gift-cards.md) §9 |
 | 12 | **Saludo del correo**: con "Para" (`recipientName`) le habla a quien la recibe ("Hola María, Juan te regaló una Gift Card Monero…"); sin "Para", al comprador como antes. Además, pagar una gift card con QR o tarjeta ya no espera el correo: el cliente vuelve del banco al instante | POS: pedir "Para" (y "De parte de") cuando es un regalo. Nada más | [18](18-gift-cards.md) §9 |
-| 13 | **Imagen de la tarjeta (14/12, sin commitear)**: el **recuadro del mensaje lo dibuja el backend, siempre blanco**, conservando tenues los adornos que el fondo tenía en su recuadro (el árbol); las letras de los datos salen claras u oscuras según el brillo del fondo (sirven fondos claros como el crema); las **líneas del marco y el recuadro de la fecha también los dibuja el backend**, con la fecha centrada adentro; **tipografías** libres parecidas a las del diseño (Playfair Display, Pinyon Script, Tinos) y el monto sin punto de miles ("2000 Bs.") | Nada en el front. El admin sube la portada y un fondo **solo con color y adornos** (sin textos, líneas ni recuadros) | [18](18-gift-cards.md) §9 |
+| 13 | **Imagen de la tarjeta (14/12)**: el **recuadro del mensaje lo dibuja el backend, siempre blanco**, conservando tenues los adornos que el fondo tenía en su recuadro (el árbol); las letras de los datos salen claras u oscuras según el brillo del fondo (sirven fondos claros como el crema); las **líneas del marco y el recuadro de la fecha también los dibuja el backend**, con la fecha centrada adentro; **tipografías** libres parecidas a las del diseño (Playfair Display, Pinyon Script, Tinos) y el monto sin punto de miles ("2000 Bs.") | Nada en el front. El admin sube la portada y un fondo **solo con color y adornos** (sin textos, líneas ni recuadros) | [18](18-gift-cards.md) §9 |
 
 ## 9 de diciembre — gift card personalizada, enviada desde tienda y con su página; tipos de gift card; gift card en la web; bono; Excel de gift cards
 
@@ -261,6 +269,11 @@ viejas (cajas y totales de antes no cambian).
       las prendas): si lo leído es un enlace `/w/gift-cards/v/<token>`,
       `POST /gift-cards/lookup` en vez de buscar prendas, y usar lo leído en
       el pago ([18](18-gift-cards.md) §3).
+- [ ] Página `/w/gift-cards/v/:token`: etiquetas Open Graph con
+      `sharePreview`, armadas en el servidor, para que la tarjeta se vea en
+      el chat de WhatsApp ([18](18-gift-cards.md) §13.1, 16/12).
+- [ ] Botón "Descargar" de la tarjeta (página pública y "mis gift cards")
+      con `imageDownloadUrl` ([18](18-gift-cards.md) §9, 16/12).
 - [ ] Tipos permanentes o de temporada: fechas en el formulario del tipo y
       `saleStatus` en la lista del admin; el POS pide `?onSale=true`
       ([18](18-gift-cards.md) §10.2, 15/12).

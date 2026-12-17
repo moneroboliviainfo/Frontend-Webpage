@@ -297,6 +297,17 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
     }
   };
 
+  /**
+   * After the customer cancelled from the QR screen: the order is gone and
+   * the cart with it, so the store is the only place left to go.
+   */
+  const handleOrderCancelled = () => {
+    setShowQRPayment(false);
+    setCreatedOrderId(null);
+    setAppliedGiftCard(null);
+    router.push(`/${GenderStorage.getGender()}`);
+  };
+
   const handleCardPaymentBeforeRedirect = () => {
     // Save guest order access before the browser navigates away to Cybersource
     if (createdOrderId && isGuestUser) {
@@ -481,12 +492,16 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
             // Same place as the desktop review: beside the totals. Left out
             // of a FedEx order, which can only be paid by card and therefore
             // can never carry a gift card.
-            onGiftCardCodeChange && !selectedFedexService ? (
-              <GiftCardCodeField
-                value={giftCardCode}
-                onChange={onGiftCardCodeChange}
-              />
-            ) : null
+            onGiftCardCodeChange && !selectedFedexService
+              ? ({ itemsTotal, orderTotal }) => (
+                  <GiftCardCodeField
+                    value={giftCardCode}
+                    onChange={onGiftCardCodeChange}
+                    itemsTotal={itemsTotal}
+                    orderTotal={orderTotal}
+                  />
+                )
+              : undefined
           }
         />
 
@@ -1022,6 +1037,7 @@ const OrderConfirmationModal: React.FC<OrderConfirmationModalProps> = ({
           qrImageBase64={qrImageBase64}
           orderId={createdOrderId}
           onPaymentConfirmed={handlePaymentConfirmed}
+          onOrderCancelled={handleOrderCancelled}
           gloss={qrGloss}
         />
       )}

@@ -288,6 +288,42 @@ export const getGiftCardByToken = (
   );
 
 /**
+ * What a gift card is worth, read without spending it.
+ *
+ * `code` comes back `null` when the customer pasted the card's link or token
+ * instead of typing the code — there is nothing to echo back in that case.
+ */
+export interface GiftCardLookup {
+  valid: true;
+  code: string | null;
+  /** Spendable today, bonus included. */
+  available: string;
+  expiresAt: string | null;
+  typeName: string | null;
+}
+
+/**
+ * Checks a gift card's balance before it is used (doc 18 §4.2).
+ *
+ * **An estimate, not a reservation.** Nothing is held: another purchase with
+ * the same code can spend it in between, and prices can move. The binding
+ * figure is the one `updateOrderPayment` returns when the card is actually
+ * applied — show that one at the payment step.
+ *
+ * **Costs an attempt.** The per-IP limit (10/minute, 60/hour) is *shared*
+ * with the payment step, so every needless lookup is one the customer may
+ * not have left when they try to pay. Call it on an explicit action, never
+ * while they type.
+ */
+export const lookupGiftCard = (code: string): Promise<GiftCardLookup> =>
+  apiFetch<GiftCardLookup>('web-page/gift-cards/lookup', {
+    method: 'POST',
+    body: { code },
+    auth: true,
+    errorMessage: 'No pudimos consultar la gift card',
+  });
+
+/**
  * Drops a `pending_payment` gift card the customer decided not to pay for.
  * Mirrors the in-store rule: if a payment already landed, this answers `409`
  * and the card stays active with that payment — never call this as a way to

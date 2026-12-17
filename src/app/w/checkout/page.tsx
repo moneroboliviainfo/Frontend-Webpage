@@ -1530,6 +1530,21 @@ const CheckoutPage: React.FC = () => {
     }
   };
 
+  /**
+   * After the customer cancelled from the QR screen.
+   *
+   * The order is gone and the cart was emptied with it, so there is nothing
+   * to come back to in the checkout — the store is the only sensible place
+   * left.
+   */
+  const handleOrderCancelled = () => {
+    setShowDesktopQRModal(false);
+    setCreatedOrderId(null);
+    setAppliedGiftCard(null);
+    setGiftCardCode('');
+    router.push(`/${GenderStorage.getGender()}`);
+  };
+
   const handlePaymentConfirmed = () => {
     const orderId = createdOrderId;
     setShowDesktopQRModal(false);
@@ -2501,12 +2516,16 @@ const CheckoutPage: React.FC = () => {
                             // reaches the backend until "Confirmar", so the
                             // rule that the card must be applied before
                             // moving to Cybersource still holds.
-                            selectedFedexService ? null : (
-                              <GiftCardCodeField
-                                value={giftCardCode}
-                                onChange={setGiftCardCode}
-                              />
-                            )
+                            selectedFedexService
+                              ? () => null
+                              : ({ itemsTotal, orderTotal }) => (
+                                  <GiftCardCodeField
+                                    value={giftCardCode}
+                                    onChange={setGiftCardCode}
+                                    itemsTotal={itemsTotal}
+                                    orderTotal={orderTotal}
+                                  />
+                                )
                           }
                           notice={
                             <>
@@ -3396,6 +3415,7 @@ const CheckoutPage: React.FC = () => {
               qrImageBase64={qrImageBase64}
               orderId={createdOrderId}
               onPaymentConfirmed={handlePaymentConfirmed}
+              onOrderCancelled={handleOrderCancelled}
               gloss={qrGloss}
             />
           )}

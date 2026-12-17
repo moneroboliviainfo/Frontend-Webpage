@@ -71,8 +71,13 @@ interface FormState {
   ci: string;
   /** SIAT code of the document in `ci`. 1 = CI, 5 = NIT, … */
   codigoTipoDocumentoIdentidad: number;
-  name: string;
-  email: string;
+  /**
+   * `null` means the customer has not touched it, so the account's own value
+   * is shown instead. An empty string is a deliberate clearing and stays
+   * empty — which is why this is not just `''`.
+   */
+  name: string | null;
+  email: string | null;
   phone: string;
   complemento: string;
   // Optional personalisation: printed on the card image and in the email.
@@ -93,8 +98,8 @@ const INITIAL_FORM: FormState = {
   paymentMethod: 'qr',
   ci: '',
   codigoTipoDocumentoIdentidad: CODIGO_CI,
-  name: '',
-  email: '',
+  name: null,
+  email: null,
   phone: '',
   complemento: '',
   recipientName: '',
@@ -141,12 +146,27 @@ export default function GiftCardsPurchasePage() {
 
   const [pendingCard, setPendingCard] = useState<GiftCard | null>(null);
   const [qrImageBase64, setQrImageBase64] = useState('');
-  const [qrGloss, setQrGloss] = useState('');
   const [qrExpiresAt, setQrExpiresAt] = useState('');
   const [showQRModal, setShowQRModal] = useState(false);
   const [showCardModal, setShowCardModal] = useState(false);
 
   const isGuestUser = isGuestEmail(client?.email);
+
+  /**
+   * Name and email, prefilled from the account.
+   *
+   * Derived rather than copied into state by an effect. The effect version
+   * rendered once with empty fields and again with the values a tick later,
+   * which is both a visible flicker and what the compiler warns about: a
+   * value computable from what we already have does not need to be stored.
+   *
+   * A guest is skipped on purpose — the guest account carries a shared
+   * placeholder email, not the buyer's.
+   */
+  const accountName = client && !isGuestUser ? (client.name ?? '') : '';
+  const accountEmail = client && !isGuestUser ? (client.email ?? '') : '';
+  const nameValue = form.name ?? accountName;
+  const emailValue = form.email ?? accountEmail;
 
   // `null` on the server and on the very first client render, which is what
   // keeps hydration matching; the cover then shows with no countdown.
@@ -208,17 +228,6 @@ export default function GiftCardsPurchasePage() {
     };
   }, []);
 
-  // Prefill name/email once we know who is buying, without overwriting
-  // something the customer already typed.
-  useEffect(() => {
-    if (!client || isGuestUser) return;
-    setForm((prev) => ({
-      ...prev,
-      name: prev.name || client.name || '',
-      email: prev.email || client.email || '',
-    }));
-  }, [client, isGuestUser]);
-
   const handleGuestContinue = async () => {
     setIsGuestLoading(true);
     try {
@@ -271,13 +280,13 @@ export default function GiftCardsPurchasePage() {
         form.codigoTipoDocumentoIdentidad,
       )} es obligatorio`;
     }
-    if (!form.name.trim()) newErrors.name = 'El nombre es obligatorio';
+    if (!nameValue.trim()) newErrors.name = 'El nombre es obligatorio';
 
-    if (isGuestUser && !form.email.trim()) {
+    if (isGuestUser && !emailValue.trim()) {
       newErrors.email = 'El correo es obligatorio para recibir el código';
     } else if (
-      form.email.trim() &&
-      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())
+      emailValue.trim() &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailValue.trim())
     ) {
       newErrors.email = 'Correo inválido';
     }
@@ -306,9 +315,9 @@ export default function GiftCardsPurchasePage() {
 
   const buildBilling = () => ({
     ci: form.ci.trim(),
-    name: form.name.trim(),
+    name: nameValue.trim(),
     codigoTipoDocumentoIdentidad: form.codigoTipoDocumentoIdentidad,
-    email: form.email.trim() || undefined,
+    email: emailValue.trim() || undefined,
     phone: form.phone.trim() || undefined,
     complemento: form.complemento.trim() || undefined,
   });
@@ -341,7 +350,7 @@ export default function GiftCardsPurchasePage() {
         branchId: selectedBranch.id,
         payment_type: form.paymentMethod,
         billing: buildBilling(),
-        email: form.email.trim() || undefined,
+        email: emailValue.trim() || undefined,
         // Normalised, not raw: the backend stores `59170012345` and rejects
         // anything it cannot read that way.
         phone: phone.value,
@@ -355,7 +364,6 @@ export default function GiftCardsPurchasePage() {
       if (form.paymentMethod === 'qr') {
         const qr = await generateGiftCardQR(giftCard.id);
         setQrImageBase64(qr.qr);
-        setQrGloss(qr.gloss || '');
         setQrExpiresAt(qr.qrExpiresAt);
         setShowQRModal(true);
       } else {
@@ -734,7 +742,7 @@ export default function GiftCardsPurchasePage() {
                       marginBottom: '0.375rem',
                     }}
                   >
-                    Dedicale algunas palabras 
+                    Dedicale algunas palabras
                   </label>
                   <textarea
                     value={form.message}
@@ -968,7 +976,7 @@ export default function GiftCardsPurchasePage() {
                   <input
                     id="gift-card-billing-name"
                     type="text"
-                    value={form.name}
+                    value={nameValue}
                     onChange={updateField('name')}
                     style={{
                       width: '100%',
@@ -1008,7 +1016,7 @@ export default function GiftCardsPurchasePage() {
                   </label>
                   <input
                     type="email"
-                    value={form.email}
+                    value={emailValue}
                     onChange={updateField('email')}
                     style={{
                       width: '100%',
@@ -1310,7 +1318,6 @@ export default function GiftCardsPurchasePage() {
           qrImageBase64={qrImageBase64}
           giftCardId={pendingCard.id}
           qrExpiresAt={qrExpiresAt}
-          gloss={qrGloss}
           onPaid={handleQRPaid}
         />
       )}
@@ -1320,8 +1327,8 @@ export default function GiftCardsPurchasePage() {
           isOpen={showCardModal}
           giftCard={pendingCard}
           billing={buildCybersourceBilling({
-            name: form.name,
-            email: form.email,
+            name: nameValue,
+            email: emailValue,
             selectedCountry: 'Bolivia',
             detailedAddress: form.direccion,
             cityProvince: form.ciudad,

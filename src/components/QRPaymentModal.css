@@ -86,3 +86,83 @@
   align-items: center;
   justify-content: center;
 }
+
+/* ------------------------------------------------------------------ */
+/* Cancelling from the payment screen                                   */
+/* ------------------------------------------------------------------ */
+
+.qr-payment-modal__cancel {
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid #e5e7eb;
+  text-align: center;
+}
+
+/* Understated on purpose: the customer came here to pay, and this is the
+   exit, not the action. */
+.qr-payment-modal__cancel-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #6b7280;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.qr-payment-modal__cancel-link:hover {
+  color: #374151;
+}
+
+.qr-payment-modal__cancel-question {
+  font-size: 0.8125rem;
+  color: #374151;
+  margin: 0 0 0.625rem;
+}
+
+.qr-payment-modal__cancel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.qr-payment-modal__cancel-confirm {
+  border: 1px solid #dc2626;
+  border-radius: 0.5rem;
+  background: none;
+  color: #dc2626;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.45rem 0.875rem;
+  cursor: pointer;
+}
+
+.qr-payment-modal__cancel-confirm:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The safe option carries the weight: leaving should take more deciding
+   than staying. */
+.qr-payment-modal__cancel-back {
+  border: none;
+  border-radius: 0.5rem;
+  background: #111827;
+  color: #fff;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  padding: 0.45rem 0.875rem;
+  cursor: pointer;
+}
+
+.qr-payment-modal__cancel-back:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.qr-payment-modal__cancel-error {
+  color: #dc2626;
+  font-size: 0.75rem;
+  margin: 0.5rem 0 0;
+}

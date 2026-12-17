@@ -6,6 +6,8 @@ import { GenderStorage } from '@/shared/storage/genderStorage';
 import { API_URL, PAYMENT_VERIFICATION_INTERVAL } from '@/shared/config/env';
 import { QR_PAYMENT_DURATION_MINUTES } from '@/constants/qrPayment';
 import { clearCart } from '@/shared/storage/cartStorage';
+import { cancelOrder } from '@/utils/orderService';
+import { isApiStatus } from '@/shared/api/client';
 import './QRPaymentModal.css';
 
 interface QRPaymentModalProps {
@@ -15,6 +17,14 @@ interface QRPaymentModalProps {
   orderId: number;
   onPaymentConfirmed: () => void;
   gloss?: string;
+  /**
+   * Called after the order was cancelled from here, so the checkout can
+   * close this and return the customer somewhere sensible.
+   *
+   * Omitted means no cancel button: without a way to react to it, cancelling
+   * would leave the checkout showing a dead QR.
+   */
+  onOrderCancelled?: () => void;
 }
 
 const QRPaymentModal: React.FC<QRPaymentModalProps> = ({
@@ -24,6 +34,7 @@ const QRPaymentModal: React.FC<QRPaymentModalProps> = ({
   orderId,
   onPaymentConfirmed,
   gloss,
+  onOrderCancelled,
 }) => {
   const DURATION_SECONDS = QR_PAYMENT_DURATION_MINUTES * 60; // Convert minutes to seconds
   const router = useRouter();
@@ -33,6 +44,42 @@ const QRPaymentModal: React.FC<QRPaymentModalProps> = ({
   // Set when `verify` answers 404: the order expired, was cancelled, or is not
   // a QR order. The QR in the customer's hands is dead from that moment.
   const [orderExpired, setOrderExpired] = useState(false);
+  /** Two-step cancel: a stray click must not throw away a real purchase. */
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState('');
+
+  /**
+   * Gives up on the order from the payment screen itself.
+   *
+   * This is the moment someone changes their mind, so it is the moment the
+   * button has to exist — the one in "Mis ordenes" is behind an account a
+   * guest does not have. Cancelling also releases the stock the order is
+   * holding instead of leaving it reserved until it expires.
+   *
+   * A `404` means it stopped being cancellable while the modal was open —
+   * almost always because the payment landed — so that reads as paid rather
+   * than as a failure.
+   */
+  const handleCancelOrder = async () => {
+    setCancelError('');
+    setIsCancelling(true);
+    try {
+      await cancelOrder(orderId);
+      clearCart();
+      setConfirmingCancel(false);
+      onOrderCancelled?.();
+    } catch (err) {
+      console.error('Could not cancel the order:', err);
+      setCancelError(
+        isApiStatus(err, 404)
+          ? 'Este pedido ya no se puede cancelar. Si acabas de pagarlo, espera unos segundos.'
+          : 'No pudimos cancelar el pedido. Intentalo de nuevo.',
+      );
+    } finally {
+      setIsCancelling(false);
+    }
+  };
 
   // Initialize end timestamp when modal opens (or orderId changes).
   useEffect(() => {
@@ -186,8 +233,7 @@ const QRPaymentModal: React.FC<QRPaymentModalProps> = ({
             }}
           >
             Este QR ya no se puede pagar. Si ya pagaste, contáctanos con tu
-            n&uacute;mero de pedido <strong>#{orderId}</strong> y lo
-            resolvemos.
+            n&uacute;mero de pedido <strong>#{orderId}</strong> y lo resolvemos.
           </p>
           <div
             className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center"
@@ -440,6 +486,56 @@ const QRPaymentModal: React.FC<QRPaymentModalProps> = ({
                 Esperando confirmación de pago...
               </div>
             </div>
+
+            {/* The way out. Quiet by default — the customer is here to pay,
+                not to leave — and behind a confirmation, because one stray
+                tap would throw away a real order. */}
+            {onOrderCancelled && (
+              <div className="qr-payment-modal__cancel">
+                {confirmingCancel ? (
+                  <>
+                    <p className="qr-payment-modal__cancel-question">
+                      ¿Cancelar este pedido? Se liberan las prendas que tenías
+                      reservadas.
+                    </p>
+                    <div className="qr-payment-modal__cancel-actions">
+                      <button
+                        type="button"
+                        onClick={handleCancelOrder}
+                        disabled={isCancelling}
+                        className="qr-payment-modal__cancel-confirm"
+                      >
+                        {isCancelling ? 'Cancelando...' : 'Sí, cancelar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmingCancel(false);
+                          setCancelError('');
+                        }}
+                        disabled={isCancelling}
+                        className="qr-payment-modal__cancel-back"
+                      >
+                        Seguir pagando
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmingCancel(true)}
+                    className="qr-payment-modal__cancel-link"
+                  >
+                    Cancelar pedido
+                  </button>
+                )}
+                {cancelError && (
+                  <p className="qr-payment-modal__cancel-error">
+                    {cancelError}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </div>

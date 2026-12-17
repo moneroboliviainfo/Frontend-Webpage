@@ -27,6 +27,7 @@ Resumen de endpoints:
 | `GET /gift-cards/:id` | A, S, M, C | detalle con sus consumos (§3) |
 | `PUT /orders/:id/payment` (`giftCard`) | M, C | pagar una venta con gift card (§4) |
 | `PUT /web-page/orders/:id/payment` (`giftCard`) | customer / guest | pagar una compra web con gift card (§4.1) |
+| `POST /web-page/gift-cards/lookup` | customer / guest | consultar el saldo antes de comprar, sin gastarla (§4.2) |
 | `POST /gift-cards/:id/cancel` | M, C | descartar una vendida por QR que no se va a pagar (§2.3) |
 | `POST /gift-cards/:id/void` | M, C | anular y devolver la plata (§5) |
 | `POST /gift-cards/:id/resend` | A, S, M, C | reenviar la tarjeta al mismo correo (§12) |
@@ -42,6 +43,7 @@ Resumen de endpoints:
 | `POST /web-page/gift-cards/:id/cancel` | customer / guest | descartar una suya sin pagar (§7) |
 | `GET /web-page/gift-cards/view/:token` | **público, sin login** | la página de la tarjeta para quien la recibe (§9) |
 | `GET /web-page/gift-cards/view/:token/image` | **público, sin login** | la imagen de la tarjeta (JPEG, §9): entera, o `?part=cover` / `info` |
+| `GET /web-page/gift-cards/view/:token/preview` | **público, sin login** | la vista previa del enlace para `og:image` (JPEG 800 × 612, §13.1) |
 
 ## 0. Conceptos
 
@@ -238,7 +240,11 @@ En el **buscador general del POS** (donde se escanean las prendas), antes
 de buscar prendas:
 
 ```ts
-const GIFT_CARD_LINK = /\/w\/gift-cards\/v\/[A-Za-z0-9_-]{32}/;
+// tolerante (16/12): el lector puede cambiar o perder las teclas con Shift
+// ("@s://" en vez de "https://", o "/" como "7" en un teclado en español)
+// y escribir en mayúsculas con Bloq Mayús. Basta con "gift-cards" + 32
+// caracteres al final; el backend hace lo mismo
+const GIFT_CARD_LINK = /gift-cards.*[A-Za-z0-9_-]{32}\/?$/i;
 
 async function onScan(raw: string) {
   if (GIFT_CARD_LINK.test(raw)) {
@@ -259,9 +265,23 @@ async function onScan(raw: string) {
   (o usar `type="password"`) para que no quede a la vista.
 - Si el cliente no tiene el QR a mano, sigue sirviendo dictar el código
   (`GC-XXXX-XXXX`, con o sin guiones, en cualquier mayúscula).
-- El lector tiene que estar configurado con la misma distribución de
-  teclado que el equipo (como ya pasa con `<qr>…</qr>`): si `/` o `:` salen
-  cambiados, el enlace no se reconoce (`404`).
+- **El lector teclea el enlace como un teclado**, y las teclas con Shift
+  (mayúsculas, `_`, `:` y, en español, `/`) son las que más se pierden o se
+  cambian. Desde el 16/12:
+  - las gift cards **nuevas** tienen el enlace solo con minúsculas y números
+    (casi sin Shift);
+  - el backend acepta el enlace aunque el principio llegue cambiado
+    (`@s://…`, `/` como `7`) o todo en mayúsculas (Bloq Mayús);
+  - lo que **no** se puede arreglar es una letra **perdida** del token: ahí
+    responde `404`. Si pasa seguido, configurar en el lector una pausa entre
+    caracteres de 10–20 ms ("inter-character delay", en las hojas de
+    códigos del manual) y que su distribución de teclado sea la del
+    equipo. Las gift cards de antes del 16/12 siguen con el enlace viejo
+    (mayúsculas y `_`): son las más sensibles a esto.
+- **No procesar las teclas una por una** mientras el lector escribe
+  (búsquedas en cada tecla, re-renders pesados, atajos de teclado): el
+  lector escribe muy rápido y la página puede perder caracteres. Juntar lo
+  leído hasta el Enter y recién ahí llamar a `onScan`.
 
 ### Listado
 
@@ -444,6 +464,56 @@ PUT /web-page/orders/:id/payment              (el token con que se creó la orde
   `409 La gift card no tiene saldo`; `400 La gift card solo tiene Bs X de
   saldo`. Sin el `#id` de la gift card.
 - **Límite de intentos**: 10 por minuto y 60 por hora por IP → `429`.
+  Es **el mismo contador** que el de la consulta (§4.2): consultar y aplicar
+  suman juntos.
+
+### 4.2 Consultar el saldo antes de comprar (nuevo 16/12)
+
+Para que el cliente vea cuánto tiene **antes** de crear la orden (sin
+gastarla ni apartar el saldo):
+
+```
+POST /web-page/gift-cards/lookup             (customer / guest)
+{ "code": "GC-7K3P-9QXM" }
+```
+
+`code` acepta lo mismo que `giftCard.code` del paso de pago: el código con o
+sin guiones/espacios, mayúsculas o minúsculas, el enlace de la tarjeta o su
+token. Va en el body, nunca en la URL.
+
+Respuesta (`200`):
+
+```jsonc
+{
+  "valid": true,
+  "code": "GC-7K3P-9QXM",   // normalizado; null si mandaron el enlace o el token
+  "available": "300.00",     // lo que puede gastar hoy (con el bono incluido)
+  "expiresAt": "2027-06-01T03:59:59.999Z", // null = no vence
+  "typeName": "Select"
+}
+```
+
+Nada más: ni `id`, ni correo, celular, comprador, consumos o factura.
+
+Errores (los mismos del paso de pago, §4.1):
+
+| Respuesta | Cuándo |
+|---|---|
+| `400 Código de gift card inválido` | no existe, sin pagar, anulada o descartada (el mismo para los cuatro) |
+| `409 La gift card está vencida` | |
+| `409 La gift card no tiene saldo` | |
+| `429 Demasiados intentos: espera un momento y vuelve a intentarlo` | 10/min y 60/h por IP, **compartido** con `PUT /web-page/orders/:id/payment` |
+
+Cómo mostrarlo:
+
+- Lo que va a cubrir = `min(available, total de prendas)`: **no paga el
+  envío**. Por pagar = total con envío − eso.
+- Es una **estimación**: la consulta no aparta el saldo (otra compra con el
+  mismo código puede gastarlo antes) y los precios pueden cambiar. El monto
+  definitivo es el que devuelve el `PUT /web-page/orders/:id/payment` al
+  aplicarla: mostrá ese en el paso de pago.
+- No consultes en cada tecla: solo al pulsar "Consultar" (cada consulta gasta
+  un intento del límite).
 
 ## 5. Anular (devolución)
 
@@ -627,6 +697,7 @@ Vista del cliente (sin datos del staff):
   "shareUrl": "https://.../w/gift-cards/v/Xk2…",  // solo si está active (§9)
   "imageUrl": "https://.../api/web-page/gift-cards/view/Xk2…/image",  // la imagen entera; solo si está active
   "imageCoverUrl": "https://.../image?part=cover", "imageInfoUrl": "https://.../image?part=info",  // cada parte (§9)
+  "imageDownloadUrl": "https://.../image?download=1",  // nuevo 16/12: botón "Descargar" (§9)
   "typeName": "Clásica",         // null si es de antes del catálogo
   "recipientName": "María", "senderName": "Juan", "message": "¡Feliz Navidad!",
   "amount": "500.00",            // lo que pagó
@@ -739,7 +810,8 @@ afecta (queda en el log); se reenvía con §12. **El saludo**: con "Para"
 (`recipientName`) le habla a quien la recibe ("Hola María, Juan te regaló una
 Gift Card Monero…"), así sirve si el correo es el suyo o si el comprador lo
 reenvía; sin "Para", al comprador ("Hola {nombre de la factura}, gracias por
-tu compra…"). En tienda conviene pedir "Para" cuando es un regalo.
+tu compra…"; solo "Hola," si la factura es a "S/N", a un nombre genérico o a
+una empresa). El monto sale como en la tarjeta ("Bs 550", "Bs 300,50"). En tienda conviene pedir "Para" cuando es un regalo.
 
 **Página de la tarjeta (enlace).** Cada gift card tiene un enlace
 (`shareUrl`), `{FRONTEND_URL}/w/gift-cards/v/<token>`: es lo que lleva el QR.
@@ -753,6 +825,7 @@ GET /web-page/gift-cards/view/:token          (público)
     "imageUrl": "https://.../api/web-page/gift-cards/view/Xk2…/image",              // la entera; null si no está active
     "imageCoverUrl": "https://.../api/web-page/gift-cards/view/Xk2…/image?part=cover", // la portada sola
     "imageInfoUrl": "https://.../api/web-page/gift-cards/view/Xk2…/image?part=info",   // la información sola
+    "imageDownloadUrl": "https://.../api/web-page/gift-cards/view/Xk2…/image?download=1", // nuevo 16/12: la entera, para el botón "Descargar"
     "status": "active",           // active | voided
     "typeName": "Clásica",
     "value": "550.00",            // lo que vale (cobrado + bono): mostrar este
@@ -762,21 +835,41 @@ GET /web-page/gift-cards/view/:token          (público)
     "activatedAt": "...",
     "expiresAt": "...",           // medianoche en que deja de valer (mostrar el día anterior)
     "expired": false,
-    "available": "550.00"         // lo que se puede usar hoy (0 si venció o está anulada)
+    "available": "550.00",        // lo que se puede usar hoy (0 si venció o está anulada)
+    "sharePreview": {             // nuevo 16/12: para las etiquetas Open Graph (§13.1); null si no está active
+      "title": "Gift Card Monero de Bs 550",
+      "description": "Para María, de parte de Juan · Válida hasta el 15/12/2027",
+      "imageUrl": "https://.../api/web-page/gift-cards/view/Xk2…/preview",
+      "imageWidth": 800, "imageHeight": 612, "imageType": "image/jpeg"
+    }
   }
 404 = token inexistente, o gift card sin pagar o descartada
 
-GET /web-page/gift-cards/view/:token/image[?part=cover|info]    (público)
+GET /web-page/gift-cards/view/:token/image[?part=cover|info][&download=1]    (público)
 → la imagen (image/jpeg): sin part, la entera (1600 × 1224, con la franja
   blanca); part=cover / info, cada parte sola (1600 × 600).
+  download=1 (nuevo 16/12): la manda como archivo para descargar
+  ("gift-card-monero.jpg") en vez de mostrarla.
   400 = part inválido; 404 si no está activa. Límite de intentos por IP (429)
+
+GET /web-page/gift-cards/view/:token/preview                    (público, nuevo 16/12)
+→ la vista previa del enlace (image/jpeg, ~50 KB): la entera achicada a
+  800 × 612. Solo para og:image (§13.1). 404 si no está activa. Límite por
+  IP propio y más alto (120/min), porque el rastreador de WhatsApp pide
+  desde pocas IP para todas las tarjetas
 ```
 
 Mostrar **las dos partes** (`imageCoverUrl` arriba, `imageInfoUrl` abajo)
 con un espacio entre ellas (`gap` en CSS, ~1,5 % del ancho; en la imagen
 entera son 24 px sobre 1600): así el espacio toma el color de la página,
-cualquiera sea. El botón de **descargar / compartir** usa `imageUrl` (la
-entera, con la franja blanca: al reenviarla por WhatsApp siempre se ve bien).
+cualquiera sea. El botón **"Descargar"** es un enlace simple a
+`imageDownloadUrl` (la entera, con la franja blanca: al reenviarla por
+WhatsApp siempre se ve bien): baja el archivo `gift-card-monero.jpg`, también
+en el celular (queda en descargas / galería). **No usar `<a download>` con
+`imageUrl`**: la imagen está en el dominio de la API y, entre dominios
+distintos, el navegador ignora `download` y la abre en otra pestaña.
+Ejemplo: `<a href={imageDownloadUrl}>Descargar</a>` (sin `target`). No hay
+PDF.
 Junto a la tarjeta, el saldo disponible y el código (para usarla en la web).
 El QR ya va en la imagen: no hace falta generarlo en el front.
 
@@ -1163,8 +1256,55 @@ la tarjeta a su propio WhatsApp. Queda `phoneUpdatedAt`,
 esperando el pago; anulada o descartada → `409`; el mismo celular → `400`.
 No manda nada: para enviarla, usar el botón de WhatsApp.
 
+### 13.1 Que la tarjeta se vea en el chat (vista previa, nuevo 16/12)
+
+El mensaje de WhatsApp lleva el enlace de la página de la tarjeta
+(`/w/gift-cards/v/<token>`). Si esa página tiene las **etiquetas Open
+Graph**, WhatsApp muestra la **imagen de la tarjeta en el chat**, con el
+título y la descripción, sin que el cliente abra nada. Sin ellas, se ve solo
+el texto con el enlace. Lo mismo vale cuando el cliente comparte su enlace
+(Facebook, Telegram, iMessage… leen las mismas etiquetas).
+
+**Lo hace el front**, en la página `/w/gift-cards/v/:token`, con lo que trae
+`sharePreview` de `GET /web-page/gift-cards/view/:token` (§9):
+
+```html
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="Monero" />
+<meta property="og:title" content="{sharePreview.title}" />
+<meta property="og:description" content="{sharePreview.description}" />
+<meta property="og:image" content="{sharePreview.imageUrl}" />
+<meta property="og:image:secure_url" content="{sharePreview.imageUrl}" />
+<meta property="og:image:type" content="{sharePreview.imageType}" />
+<meta property="og:image:width" content="{sharePreview.imageWidth}" />
+<meta property="og:image:height" content="{sharePreview.imageHeight}" />
+<meta property="og:url" content="{la URL de esta página}" />
+<meta name="twitter:card" content="summary_large_image" />
+<!-- la página vale como el código: que los buscadores no la indexen -->
+<meta name="robots" content="noindex, nofollow" />
+```
+
+- ⚠️ **Las etiquetas tienen que venir en el HTML que manda el servidor.**
+  WhatsApp **no ejecuta JavaScript**: si se ponen desde el navegador
+  (`useEffect`, `document.head…`), no las ve. En Next.js: `generateMetadata`
+  (App Router) o `getServerSideProps` + `<Head>` (Pages Router), pidiendo
+  `GET /web-page/gift-cards/view/:token` **en el servidor**.
+- **Sin `sharePreview`** (404, anulada, o una de antes de los enlaces): no
+  poner `og:image`; un título genérico ("Gift Card Monero") alcanza.
+- La imagen no se pide desde el navegador del cliente: solo la lee
+  WhatsApp. Para mostrar la tarjeta en la página siguen siendo
+  `imageCoverUrl` / `imageInfoUrl`.
+- WhatsApp **guarda la vista previa** de cada enlace un tiempo: si se prueba
+  un enlace antes de poner las etiquetas, puede seguir viéndose sin imagen.
+  Para probar, usar una gift card nueva o el depurador de Meta
+  (developers.facebook.com/tools/debug, "Volver a extraer").
+- `og:url` y el enlace del mensaje tienen que ser el mismo, sin
+  redirecciones a otra ruta (WhatsApp puede no seguirlas).
+
 ### Qué hacer en cada pantalla
 
+- **Página de la tarjeta** (`/w/gift-cards/v/:token`): las etiquetas Open
+  Graph de §13.1, armadas en el servidor.
 - **POS, vender** (`POST /gift-cards`): campo **Celular obligatorio**,
   pedido dos veces (que coincidan), con prefijo `+591` fijo a la vista y
   8 dígitos; opción "otro país" que deje escribir el `+` y el código.

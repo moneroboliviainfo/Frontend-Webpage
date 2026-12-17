@@ -13,7 +13,6 @@ interface GiftCardQRModalProps {
   /** The real expiry BNB gave for this QR, not a guessed fixed duration. */
   qrExpiresAt: string;
   onPaid: (giftCard: GiftCard) => void;
-  gloss?: string;
 }
 
 /**
@@ -35,7 +34,6 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
   giftCardId,
   qrExpiresAt,
   onPaid,
-  gloss,
 }) => {
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [showDownloadToast, setShowDownloadToast] = useState(false);
@@ -207,7 +205,7 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
               margin: 0,
             }}
           >
-            Gift card #{giftCardId}
+            Gift card
           </p>
         </div>
 
@@ -267,28 +265,31 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
           </button>
         </div>
 
-        {gloss && gloss.trim() && (
-          <div
-            className="text-center"
+        {/* Fixed label instead of the backend's glosa.
+            The glosa reads "GIFT CARD 6 MONERO", and that 6 is the card's
+            internal id — which customers read as a count of cards sold. It
+            is still inside the QR payload, so the bank shows it where it
+            actually matters; on screen it only caused confusion. */}
+        <div
+          className="text-center"
+          style={{
+            marginBottom: '1rem',
+            padding: '0.75rem',
+            backgroundColor: '#f3f4f6',
+            borderRadius: '0.5rem',
+          }}
+        >
+          <p
             style={{
-              marginBottom: '1rem',
-              padding: '0.75rem',
-              backgroundColor: '#f3f4f6',
-              borderRadius: '0.5rem',
+              color: '#374151',
+              fontSize: '0.875rem',
+              fontFamily: 'monospace',
+              letterSpacing: '0.05em',
             }}
           >
-            <p
-              style={{
-                color: '#374151',
-                fontSize: '0.875rem',
-                fontFamily: 'monospace',
-                wordBreak: 'break-all',
-              }}
-            >
-              {gloss}
-            </p>
-          </div>
-        )}
+            GIFT CARD
+          </p>
+        </div>
 
         <div className="text-center" style={{ marginBottom: '1rem' }}>
           <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>

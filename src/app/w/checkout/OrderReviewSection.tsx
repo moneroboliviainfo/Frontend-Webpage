@@ -56,10 +56,15 @@ interface OrderReviewSectionProps {
   /**
    * The gift card field, rendered just above the totals.
    *
-   * Passed in rather than imported so this component keeps knowing nothing
-   * about gift cards; the checkout owns the code and what happens to it.
+   * A function rather than a node so it receives the figures this component
+   * already worked out — the field needs them to say what the card will
+   * cover, and recomputing them in the parent would be the same arithmetic
+   * written twice, free to drift.
    */
-  giftCardField?: React.ReactNode;
+  giftCardField?: (totals: {
+    itemsTotal: number;
+    orderTotal: number;
+  }) => React.ReactNode;
 }
 
 const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
@@ -129,7 +134,10 @@ const OrderReviewSection: React.FC<OrderReviewSectionProps> = ({
         />
       )}
 
-      {giftCardField}
+      {giftCardField?.({
+        itemsTotal: subtotalAfterDiscount,
+        orderTotal: total,
+      })}
 
       {/* Cart Summary Section - Order Totals */}
       {cartItems.length > 0 && repriceData && (
