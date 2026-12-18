@@ -2,6 +2,7 @@
 
 import React from 'react';
 import {
+  describeBonusRange,
   describeTypeBonus,
   describeTypePrice,
   describeTypeSaleEnd,
@@ -9,6 +10,7 @@ import {
   isTypeScheduled,
   type GiftCardType,
 } from '@/services/giftCardService';
+import { formatBs } from '@/shared/lib/formatCurrency';
 import { GiftCardHeroSign } from '@/components/GiftCardHeroButton';
 import './GiftCardCatalog.css';
 
@@ -31,86 +33,104 @@ const GiftCardCatalog: React.FC<GiftCardCatalogProps> = ({
   types,
   onBuy,
   validityMonths,
-}) => (
-  <section className="gift-card-catalog">
-    {/* Decoration, not a shortcut: this is the page it would link to. */}
-    <GiftCardHeroSign />
-    <h1 className="gift-card-catalog__title">Gift cards Monero</h1>
-    <p className="gift-card-catalog__subtitle">
-      Válidas en cualquiera de nuestras tiendas físicas
-      {validityMonths
-        ? `, por ${validityMonths} ${validityMonths === 1 ? 'mes' : 'meses'}.`
-        : ', sin vencimiento.'}
-    </p>
+}) => {
+  const bonusRange = describeBonusRange(types);
 
-    <div className="gift-card-catalog__grid">
-      {types.map((type) => {
-        const bonus = describeTypeBonus(type);
-        const saleEnd = describeTypeSaleEnd(type);
-        // Announced but not on sale yet (doc 18 §7): shown, not buyable.
-        const scheduled = isTypeScheduled(type);
-        const saleStart = describeTypeSaleStart(type);
-        const unavailable = type.soldOut || scheduled;
+  return (
+    <section className="gift-card-catalog">
+      {/* Decoration, not a shortcut: this is the page it would link to. */}
+      <GiftCardHeroSign />
+      <h1 className="gift-card-catalog__title">Gift cards Monero</h1>
+      <p className="gift-card-catalog__subtitle">
+        Válidas en cualquiera de nuestras tiendas físicas
+        {validityMonths
+          ? `, por ${validityMonths} ${validityMonths === 1 ? 'mes' : 'meses'}.`
+          : ', sin vencimiento.'}
+      </p>
 
-        return (
-          <article
-            key={type.id}
-            className={`gift-card-item${
-              unavailable ? ' gift-card-item--sold-out' : ''
-            }`}
-          >
-            {type.coverImageUrl ? (
-              // Plain <img>: served by the multimedia host, which is not in
-              // the Next image config.
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={type.coverImageUrl}
-                alt=""
-                className="gift-card-item__cover"
-              />
-            ) : (
-              <div className="gift-card-item__cover gift-card-item__cover--empty" />
-            )}
+      {/* The headline the campaign is sold on. "Hasta" rather than a flat
+        promise: not every card carries a bonus, and the ones that do draw
+        theirs within their own range when they are paid for. */}
+      {bonusRange && (
+        <p className="gift-card-catalog__bonus">
+          Compra con una bonificación de {formatBs(bonusRange.min, 0)} hasta{' '}
+          {formatBs(bonusRange.max, 0)}
+        </p>
+      )}
 
-            <div className="gift-card-item__body">
-              {/* Takes the slack so the buy buttons line up across cards. */}
-              <div className="gift-card-item__text">
-                <h2 className="gift-card-item__name">{type.name}</h2>
-                <p className="gift-card-item__price">
-                  {describeTypePrice(type)}
-                </p>
+      <div className="gift-card-catalog__grid">
+        {types.map((type) => {
+          const bonus = describeTypeBonus(type);
+          const saleEnd = describeTypeSaleEnd(type);
+          // Announced but not on sale yet (doc 18 §7): shown, not buyable.
+          const scheduled = isTypeScheduled(type);
+          const saleStart = describeTypeSaleStart(type);
+          const unavailable = type.soldOut || scheduled;
 
-                {bonus && <p className="gift-card-item__bonus">{bonus}</p>}
+          return (
+            <article
+              key={type.id}
+              className={`gift-card-item${
+                unavailable ? ' gift-card-item--sold-out' : ''
+              }`}
+            >
+              {type.coverImageUrl ? (
+                // Plain <img>: served by the multimedia host, which is not in
+                // the Next image config.
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={type.coverImageUrl}
+                  alt=""
+                  className="gift-card-item__cover"
+                />
+              ) : (
+                <div className="gift-card-item__cover gift-card-item__cover--empty" />
+              )}
 
-                {type.description && (
-                  <p className="gift-card-item__description">
-                    {type.description}
+              <div className="gift-card-item__body">
+                {/* Takes the slack so the buy buttons line up across cards. */}
+                <div className="gift-card-item__text">
+                  <h2 className="gift-card-item__name">{type.name}</h2>
+                  <p className="gift-card-item__price">
+                    {describeTypePrice(type)}
                   </p>
-                )}
 
-                {saleStart ? (
-                  <p className="gift-card-item__sale-end">{saleStart}</p>
-                ) : (
-                  saleEnd && (
-                    <p className="gift-card-item__sale-end">{saleEnd}</p>
-                  )
-                )}
+                  {bonus && <p className="gift-card-item__bonus">{bonus}</p>}
+
+                  {type.description && (
+                    <p className="gift-card-item__description">
+                      {type.description}
+                    </p>
+                  )}
+
+                  {saleStart ? (
+                    <p className="gift-card-item__sale-end">{saleStart}</p>
+                  ) : (
+                    saleEnd && (
+                      <p className="gift-card-item__sale-end">{saleEnd}</p>
+                    )
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="gift-card-item__buy"
+                  disabled={unavailable}
+                  onClick={() => onBuy(type)}
+                >
+                  {type.soldOut
+                    ? 'Agotada'
+                    : scheduled
+                      ? 'Próximamente'
+                      : 'Comprar'}
+                </button>
               </div>
-
-              <button
-                type="button"
-                className="gift-card-item__buy"
-                disabled={unavailable}
-                onClick={() => onBuy(type)}
-              >
-                {type.soldOut ? 'Agotada' : scheduled ? 'Próximamente' : 'Comprar'}
-              </button>
-            </div>
-          </article>
-        );
-      })}
-    </div>
-  </section>
-);
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+};
 
 export default GiftCardCatalog;

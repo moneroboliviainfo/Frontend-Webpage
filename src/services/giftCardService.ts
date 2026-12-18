@@ -67,6 +67,41 @@ export const describeTypeBonus = (type: GiftCardType): string | null => {
   return hasBonus ? '+ Sorpresa' : null;
 };
 
+/**
+ * The bonus span across the whole catalogue, for the shop's headline.
+ *
+ * Computed from the published types rather than written into the copy, so it
+ * stays true when the admin retunes a bonus — a hardcoded "50 hasta 500"
+ * would quietly become a lie the first time one changes.
+ *
+ * Types without a bonus are skipped, which is why the wording around this
+ * says what the cards *can* carry and never promises one on every card.
+ */
+export const describeBonusRange = (
+  types: GiftCardType[],
+): { min: number; max: number } | null => {
+  const lows: number[] = [];
+  const highs: number[] = [];
+
+  for (const type of types) {
+    const fixed = Number(type.bonusAmount ?? 0);
+    if (fixed > 0) {
+      lows.push(fixed);
+      highs.push(fixed);
+      continue;
+    }
+    const min = Number(type.bonusMin ?? 0);
+    const max = Number(type.bonusMax ?? 0);
+    if (min > 0 && max > 0) {
+      lows.push(min);
+      highs.push(max);
+    }
+  }
+
+  if (lows.length === 0) return null;
+  return { min: Math.min(...lows), max: Math.max(...highs) };
+};
+
 /** What the card costs, as one line of text. */
 export const describeTypePrice = (type: GiftCardType): string => {
   if (type.fixedAmount !== null)
