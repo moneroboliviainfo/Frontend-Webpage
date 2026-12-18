@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { getGiftCard, type GiftCard } from '@/services/giftCardService';
+import { isApiStatus } from '@/shared/api/client';
 import { PAYMENT_VERIFICATION_INTERVAL } from '@/shared/config/env';
 import './QRPaymentModal.css';
 
@@ -24,8 +25,13 @@ interface GiftCardQRModalProps {
  *
  * Also unlike an order, a late payment still activates the card (nothing is
  * reserved for it to conflict with), so there is no hard countdown that
- * redirects the customer away — only the QR's own `qrExpiresAt`, past which
- * `paymentExpired` turns true and a new one has to be generated.
+ * redirects the customer away — only the QR's own `qrExpiresAt`.
+ *
+ * Since 2026-12-17 the card itself also has a payment window
+ * (`paymentExpiresAt`, doc 18 §2.4). Once it passes, the purchase has failed:
+ * `paymentExpired` turns true and the polling starts answering `404`. The
+ * customer is then told to buy it again, not to generate another QR (that
+ * would be a `409`).
  */
 const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
   isOpen,
@@ -38,13 +44,12 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
   const [timeLeft, setTimeLeft] = useState<number>(0);
   const [showDownloadToast, setShowDownloadToast] = useState(false);
   const [qrDead, setQrDead] = useState(false);
+  /** The card's payment window passed: the purchase failed (doc 18 §2.4). */
+  const [paymentWindowOver, setPaymentWindowOver] = useState(false);
 
   useEffect(() => {
-    if (!isOpen) {
-      setQrDead(false);
-      return;
-    }
     setQrDead(false);
+    setPaymentWindowOver(false);
   }, [isOpen, giftCardId, qrExpiresAt]);
 
   useEffect(() => {
@@ -78,12 +83,23 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
           onPaid(card);
           return;
         }
-        // The last QR this card had was voided or ran out: only generating a
-        // new one can move it forward, so stop polling the dead one.
-        if (card.paymentExpired || card.status === 'cancelled') {
+        // Past its payment window it can no longer be paid; discarded, the
+        // same. Either way stop polling.
+        if (card.paymentExpired) {
+          setPaymentWindowOver(true);
+          setQrDead(true);
+        } else if (card.status === 'cancelled') {
           setQrDead(true);
         }
       } catch (error) {
+        // A card that ran out its payment window is a failed purchase and
+        // the customer no longer sees it: `404` (doc 18 §2.4).
+        if (isApiStatus(error, 404)) {
+          if (cancelled) return;
+          setPaymentWindowOver(true);
+          setQrDead(true);
+          return;
+        }
         console.error('Error polling gift card status:', error);
       }
     };
@@ -137,7 +153,9 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
               marginBottom: '0.75rem',
             }}
           >
-            El QR venció
+            {paymentWindowOver
+              ? 'El tiempo para pagar terminó'
+              : 'El QR venció'}
           </p>
           <p
             style={{
@@ -147,8 +165,12 @@ const GiftCardQRModal: React.FC<GiftCardQRModalProps> = ({
               marginBottom: '1.5rem',
             }}
           >
+            {paymentWindowOver
+              ? 'Esta compra ya no se puede pagar. Vuelve a comprarla. '
+              : ''}
             Si ya pagaste, contáctanos con el número de gift card{' '}
-            <strong>#{giftCardId}</strong>. Si no, puedes volver a intentar.
+            <strong>#{giftCardId}</strong>.
+            {paymentWindowOver ? '' : ' Si no, puedes volver a intentar.'}
           </p>
           <button
             type="button"

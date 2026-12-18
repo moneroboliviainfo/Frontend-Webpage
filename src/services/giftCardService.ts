@@ -27,10 +27,17 @@ export interface GiftCardType {
   bonusMax: string | null;
   soldOut: boolean;
   /**
+   * `on_sale` = can be bought today. `scheduled` (since 2026-12-17) = active,
+   * but its season starts on `saleStartDate`: shown to announce it, with the
+   * buy button disabled — buying it early is a `409 … se vende desde el …`.
+   * Ended and switched-off types never come in the config.
+   */
+  saleStatus: 'on_sale' | 'scheduled';
+  /** First day this type is on sale (`YYYY-MM-DD`), or `null` = no start. */
+  saleStartDate: string | null;
+  /**
    * Last day this type is on sale (`YYYY-MM-DD`), or `null` when it is
-   * permanent. The config only ever returns types on sale today — the backend
-   * filters by date — so this is for telling the customer a season is ending,
-   * not for deciding what to show.
+   * permanent. For telling the customer a season is ending.
    */
   saleEndDate: string | null;
   /** The artwork shown while choosing. `null` = no cover uploaded yet. */
@@ -79,15 +86,34 @@ export const describeTypePrice = (type: GiftCardType): string => {
  * the label would name the wrong day.
  */
 export const describeTypeSaleEnd = (type: GiftCardType): string | null => {
-  if (!type.saleEndDate) return null;
-  const [year, month, day] = type.saleEndDate.split('-').map(Number);
-  if (!year || !month || !day) return null;
-  const label = new Date(year, month - 1, day).toLocaleDateString('es-BO', {
+  const label = formatSaleDay(type.saleEndDate);
+  return label ? `Disponible hasta el ${label}` : null;
+};
+
+/** Whether this type is announced but not on sale yet. */
+export const isTypeScheduled = (type: GiftCardType): boolean =>
+  type.saleStatus === 'scheduled';
+
+/**
+ * "Disponible desde el 26 de diciembre" for a `scheduled` type, or `null`
+ * when it is already on sale (or the backend sent no start day).
+ */
+export const describeTypeSaleStart = (type: GiftCardType): string | null => {
+  if (!isTypeScheduled(type)) return null;
+  const label = formatSaleDay(type.saleStartDate);
+  return label ? `Disponible desde el ${label}` : 'Disponible próximamente';
+};
+
+/** A Bolivian `YYYY-MM-DD` day as "26 de diciembre" (see above). */
+function formatSaleDay(day: string | null | undefined): string | null {
+  if (!day) return null;
+  const [y, m, d] = day.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d).toLocaleDateString('es-BO', {
     day: 'numeric',
     month: 'long',
   });
-  return `Disponible hasta el ${label}`;
-};
+}
 
 /**
  * Public switch for the whole purchase flow. `enabled: false` means the

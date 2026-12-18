@@ -167,10 +167,12 @@ Queda `pending_payment`, sin código. Después:
 
 ```
 POST /payments/generate-qr/gift-card/:id                    (M, C — de su sucursal)
-{ "gloss?": "GIFT CARD 12 MONERO" }
-→ { ...datos del QR de BNB, "gloss", "giftCardId": 12, "qrExpiresAt": "..." }
+(body vacío: un `gloss` que se mande se ignora)
+→ { ...datos del QR de BNB, "gloss": "GIFT CARD MONERO", "giftCardId": 12, "qrExpiresAt": "..." }
 ```
 
+- La glosa del QR es **siempre `GIFT CARD MONERO`**, sin el número de la
+  gift card (17/12).
 - El pago entra en la caja de **quien genera el QR**, que tiene que estar
   abierta. Mientras ese QR esté vivo, esa caja **no se puede cerrar** a mano
   (`409 No se puede cerrar la caja: hay QR de gift cards sin pagar #12 …`).
@@ -178,17 +180,25 @@ POST /payments/generate-qr/gift-card/:id                    (M, C — de su sucu
 - Para saber si se pagó: **pollear `GET /gift-cards/:id`** hasta
   `status: "active"`. Ahí sale el correo al cliente (el código sigue
   enmascarado para el POS).
-- `paymentExpired: true` = el último QR venció: generar otro.
+- **Plazo para pagarla** (17/12): `paymentExpiresAt` = 25 minutos (o lo que
+  esté configurado) desde que se creó **o** desde el último QR, lo que sea
+  más tarde. Cada QR nuevo lo alarga, pero solo se puede generar antes de que
+  venza. Ver §2.4.
+- `paymentExpired: true` = **se pasó el plazo**: ya no se puede pagar
+  (generar otro QR → `409`). Hay que venderla de nuevo. El `status` sigue
+  diciendo `pending_payment`; mirar `paymentExpired`.
 - Un pago que llega tarde **igual la activa** (una gift card no aparta stock).
 - Errores: `404` (no existe o es de otra sucursal), `409` si ya no espera el
   pago (`… ya está pagada`, `… se descartó sin pagar` o `… ya se pagó y está
-  anulada`), `409 … no se paga por QR`,
+  anulada`), `409 La gift card #N venció sin pagarse: hay que venderla de
+  nuevo`, `409 … no se paga por QR`,
   `409 La venta de gift cards está desactivada`, `409` sin caja.
 
 ### 2.3 Descartar una que no se va a pagar
 
-Si el cliente se va sin pagar el QR, **descartarla** (si no, queda
-`pending_payment` para siempre y su QR vivo traba el cierre de la caja):
+Si el cliente se va sin pagar el QR, se puede **descartarla** en el momento
+(libera la caja: su QR vivo traba el cierre). Si nadie la descarta, **vence
+sola** al pasar el plazo (§2.4) y deja de aparecer en el listado:
 
 ```
 POST /gift-cards/:id/cancel                                 (M, C — de su sucursal)
@@ -207,6 +217,27 @@ POST /gift-cards/:id/cancel                                 (M, C — de su sucu
   vuelve a intentarlo`.
 - No hay plata ni factura de por medio. Libera la caja (ya no hay QR vivo).
 - Mostrar el botón "Descartar" con `canCancel: true`.
+- Una que ya **venció sin pagarse** no se descarta (`canCancel: false`;
+  `409 La gift card #N venció sin pagarse: no hace falta descartarla`).
+
+### 2.4 Plazo de pago: las que no se pagan vencen solas (nuevo 17/12)
+
+Una gift card `pending_payment` (tienda o web) se puede pagar hasta
+`paymentExpiresAt`: 25 minutos (o lo que esté configurado) desde que se creó
+o desde el último QR generado, lo que sea más tarde. Pasado ese momento es
+una **compra fallida**:
+
+- **No aparece** en el listado del staff, en su Excel ni en "mis gift
+  cards" del cliente. El staff puede buscarlas a propósito con
+  `GET /gift-cards?status=payment_expired`, o abrir una por su número.
+- **El cliente ya no la ve**: `GET /web-page/gift-cards/:id` → `404`.
+- Generar un QR, firmar el pago con tarjeta o descartarla → `409` (el
+  cliente recibe `404` al descartar).
+- Un pago que llega **después** del plazo (un QR ya generado, un formulario
+  de tarjeta ya firmado) **igual la activa**, y vuelve a verse normal.
+- En la base de datos y en las respuestas sigue `status: "pending_payment"`.
+  No hay un estado nuevo: la que venció se reconoce por
+  `paymentExpired: true`.
 
 ## 3. Consultar
 
@@ -294,7 +325,12 @@ GET /gift-cards?page=&limit=&search=&branchId=&status=&validity=&channel=&issued
 - `search`: el número (`12` o `#12`) o los **últimos 4** caracteres del
   código (`9QXM`). Otro texto → lista vacía. El código completo se busca con
   `lookup`.
-- `status`: `pending_payment` | `active` | `voided` | `cancelled`.
+- `status`: `pending_payment` (solo las que todavía se pueden pagar) |
+  `active` | `voided` | `cancelled` | `payment_expired` (las que vencieron
+  sin pagarse, §2.4: es solo un valor del filtro, en las respuestas siguen
+  diciendo `pending_payment`). **Sin filtro, las vencidas sin pagar no
+  aparecen** (desde el 17/12); el Excel sigue el mismo filtro y las muestra
+  como "Venció sin pagar".
 - `validity` (solo activas): `valid` = sin vencer, `expired` = vencidas.
 - `channel`: `in_store` | `online`.
 - `issuedById` (quién la vendió), `voidedById` (quién la anuló).
@@ -341,14 +377,15 @@ Forma de una gift card (listado, detalle, lookup, venta y anulación):
   "expiredBalance": "0.00",
   "canVoid": false,                // ver §5
   "qrExpiresAt": null,             // solo pending_payment: hasta cuándo vale el último QR
-  "paymentExpired": null,          // solo pending_payment: true = generar otro QR
+  "paymentExpiresAt": null,        // nuevo 17/12, solo pending_payment: hasta cuándo se puede pagar (§2.4)
+  "paymentExpired": null,          // solo pending_payment: true = venció sin pagarse, ya no se puede pagar (§2.4)
   "branch": { "id": 2, "name": "Monero Centro" },   // la que la vendió / la elegida en la web
   "billing": { "id": 5, "ci": "1234567", "name": "Juan Pérez", "complemento": null },
   "issuedBy": { "id": 7, "name": "Ana" },           // null en la web
   "voidedBy": null,
   "voidedAt": null,
   "voidNote": null,
-  "canCancel": false,              // true solo si pending_payment: se puede descartar (§2.3)
+  "canCancel": false,              // true solo si pending_payment y sin vencer: se puede descartar (§2.3)
   "cancelledAt": null,             // descartada sin pagar
   "cancelledBy": null,             // { id, name } del cajero; null si la descartó el cliente web
   "factura": {                     // factura de emisión actual COMPLETA; null si todavía no hay.
@@ -595,9 +632,10 @@ GET /web-page/gift-cards/config               (público)
 → {
     "enabled": true,
     "validityMonths": 12,
-    "types": [                      // los que se venden HOY en la web, en orden
-      { "id": 1, "name": "Clásica", "description": null, "fixedAmount": "500.00", "minAmount": null, "maxAmount": null, "bonusAmount": "50.00", "bonusMin": null, "bonusMax": null, "soldOut": false, "saleEndDate": null, "coverImageUrl": "https://..." },
-      { "id": 5, "name": "Gold VIP", "description": "...", "fixedAmount": null, "minAmount": "5000.00", "maxAmount": null, "bonusAmount": null, "bonusMin": "250.00", "bonusMax": "300.00", "soldOut": false, "saleEndDate": "2026-12-31", "coverImageUrl": null }
+    "types": [                      // activos de la web: los que se venden hoy y los que empiezan más adelante, en orden
+      { "id": 1, "name": "Clásica", "description": null, "fixedAmount": "500.00", "minAmount": null, "maxAmount": null, "bonusAmount": "50.00", "bonusMin": null, "bonusMax": null, "soldOut": false, "saleStatus": "on_sale", "saleStartDate": null, "saleEndDate": null, "coverImageUrl": "https://..." },
+      { "id": 5, "name": "Gold VIP", "description": "...", "fixedAmount": null, "minAmount": "5000.00", "maxAmount": null, "bonusAmount": null, "bonusMin": "250.00", "bonusMax": "300.00", "soldOut": false, "saleStatus": "on_sale", "saleStartDate": "2026-12-01", "saleEndDate": "2026-12-31", "coverImageUrl": null },
+      { "id": 7, "name": "Año Nuevo", "description": null, "fixedAmount": "300.00", "minAmount": null, "maxAmount": null, "bonusAmount": null, "bonusMin": null, "bonusMax": null, "soldOut": false, "saleStatus": "scheduled", "saleStartDate": "2026-12-26", "saleEndDate": "2027-01-06", "coverImageUrl": "https://..." }
     ]
   }
 ```
@@ -608,9 +646,19 @@ libre (`minAmount` y `maxAmount`, que puede ser `null` = sin máximo); con
 `soldOut: true` mostrarlo agotado. Bono (§10.1): `bonusAmount` fijo, o
 aleatorio entre `bonusMin` y `bonusMax`; mostrarlo al elegir ("Pagás 500,
 recibís 550" / "Bono sorpresa de +40 a +55"). `coverImageUrl`: la portada
-del tipo, para mostrarlo al elegir. Solo vienen los que se venden hoy: los de
-temporada aparecen y desaparecen solos (§10.2); `saleEndDate` (null =
-permanente) sirve para mostrar "Disponible hasta el 31/12".
+del tipo, para mostrarlo al elegir.
+
+Qué tipos vienen (§10.2; cambió el 17/12):
+
+- `saleStatus: "on_sale"`: se puede comprar hoy. `saleEndDate` (null =
+  permanente) sirve para mostrar "Disponible hasta el 31/12".
+- `saleStatus: "scheduled"` (**nuevo 17/12**): activo, pero su temporada
+  empieza más adelante. **Mostrarlo** con "Disponible desde el 26/12"
+  (`saleStartDate`) y el botón de comprar **desactivado**: comprarlo antes de
+  esa fecha → `409 La gift card "Año Nuevo" se vende desde el 26/12/2026`.
+  Desde las 00:00 (Bolivia) de ese día viene `on_sale` solo.
+- No vienen los apagados (`active: false`), los que ya terminaron su
+  temporada ni los que no se ofrecen en la web.
 
 ### Comprar
 
@@ -641,12 +689,17 @@ POST /web-page/gift-cards                     (token customer o guest)
 
 ```
 POST /payments/generate-qr/web-gift-card/:id   (token del comprador)
-{ "gloss?": "..." }
-→ { ...datos del QR, "giftCardId", "qrExpiresAt" }
+(body vacío: un `gloss` que se mande se ignora)
+→ { ...datos del QR, "gloss": "GIFT CARD MONERO", "giftCardId", "qrExpiresAt" }
 ```
 
 Pollear `GET /web-page/gift-cards/:id` hasta `status: "active"` (no usar
-`/payments/verify/:id`, que es de órdenes). QR vencido → generar otro.
+`/payments/verify/:id`, que es de órdenes). QR vencido → generar otro,
+**mientras no haya pasado `paymentExpiresAt`** (§2.4). Pasado ese plazo sin
+pagar, la compra quedó fallida: generar QR → `409 La gift card #N venció sin
+pagarse: hay que venderla de nuevo`, y el polling empieza a dar **`404`**.
+Ahí mostrar "El tiempo para pagar terminó, vuelve a comprarla" y llevarlo a
+comprar de nuevo.
 
 ### Pagar con tarjeta
 
@@ -668,6 +721,12 @@ con `GET /web-page/gift-cards/:id`; `rejected`, permitir reintentar;
 `review`, "Recibimos tu pago, lo estamos revisando" (se cobró pero no se
 aplicó: se resuelve a mano).
 
+Plazo (§2.4): pedir `checkout-params` con la gift card vencida → `409 …
+venció sin pagarse`. Un pago con un formulario **ya firmado** que llega
+después del plazo igual la activa (`confirmed`). Con `rejected` después del
+plazo, `GET /web-page/gift-cards/:id` da `404` y reintentar da `409`:
+mostrar "El tiempo para pagar terminó, vuelve a comprarla".
+
 ### Descartar una sin pagar
 
 ```
@@ -679,7 +738,8 @@ Para "Ya no la quiero" en una `pending_payment` (botón con `canCancel:
 true`). Mismas reglas y errores que en tienda (§2.3): anula sus QR en el
 banco antes; si uno ya se pagó → `409` y queda activa con ese pago. Un cobro
 con tarjeta que llegue después de descartarla vuelve con
-`paymentStatus=review` (se devuelve a mano).
+`paymentStatus=review` (se devuelve a mano). Una que venció sin pagarse no se
+descarta: para el cliente ya no existe (`404`, §2.4).
 
 ### Mis gift cards
 
@@ -687,6 +747,10 @@ con tarjeta que llegue después de descartarla vuelve con
 GET /web-page/gift-cards?page=&limit=         (paginado)
 GET /web-page/gift-cards/:id
 ```
+
+Las que **vencieron sin pagarse** (§2.4) son compras fallidas: no vienen en
+el listado y su detalle da `404` (desde el 17/12). Las descartadas a mano sí
+vienen, como `cancelled`.
 
 Vista del cliente (sin datos del staff):
 
@@ -707,7 +771,9 @@ Vista del cliente (sin datos del staff):
   "status": "active", "paymentType": "qr",
   "createdAt": "...", "activatedAt": "...", "expiresAt": "...",
   "used": "0.00", "balance": "550.00", "expired": false, "available": "550.00",
-  "qrExpiresAt": null, "paymentExpired": null,
+  "qrExpiresAt": null,
+  "paymentExpiresAt": null,      // nuevo 17/12, solo pending_payment: hasta cuándo puede pagarla (cuenta regresiva opcional)
+  "paymentExpired": null,
   "canCancel": false,            // true = pending_payment: se puede descartar
   "cancelledAt": null,
   "branch": { "id": 3, "name": "..." },
@@ -1076,7 +1142,12 @@ Sin el filtro, todos (el admin).
 
 **Una gift card web creada dentro de la temporada y sin pagar todavía** se
 puede seguir pagando después de que termine (como pasa hoy si apagan el
-tipo): la venta empezó a tiempo.
+tipo), mientras no se pase su plazo de pago (§2.4): la venta empezó a tiempo.
+
+**En la web** (`GET /web-page/gift-cards/config`, §7) vienen también los
+tipos `scheduled` (nuevo 17/12), para anunciarlos: "Disponible desde el …"
+con `saleStartDate` y sin dejar comprarlos. Los `ended` e `inactive` no
+vienen.
 
 ## 11. Excel de gift cards
 

@@ -4,6 +4,15 @@ De lo más nuevo a lo más viejo. Todo lo de diciembre sale en el **mismo
 despliegue**: cada sección suma sobre la anterior (la del 1/12 es la base).
 Las secciones del 1/12 al 4/12 ya están en producción (desplegadas el 6/12).
 
+## 17 de diciembre — glosa del QR sin número; las gift cards sin pagar vencen solas; la web anuncia los tipos que vienen
+
+| # | Cambio | Impacto en el front | Detalle |
+|---|---|---|---|
+| 1 | La **glosa del QR** de una gift card (tienda y web) es siempre **`GIFT CARD MONERO`**, sin el número. Un `gloss` mandado en el body se ignora | Ninguno (si mandaba `gloss`, se puede dejar de mandar) | [18](18-gift-cards.md) §2.2, §7 |
+| 2 | **Plazo de pago**: una gift card `pending_payment` (tienda o web) se puede pagar hasta **`paymentExpiresAt`** (campo nuevo): 25 min (o lo configurado) desde que se creó o desde el último QR, lo que sea más tarde. Pasado el plazo es una **compra fallida**: generar QR, firmar el pago con tarjeta o descartarla → `409 … venció sin pagarse` (el cliente recibe `404` al descartar); un pago ya en camino (QR generado, formulario firmado) la activa igual. **Sin estado nuevo**: sigue `status: "pending_payment"`, con `paymentExpired: true` (antes solo decía si venció el último QR) y `canCancel: false`. Antes quedaban esperando el pago para siempre | **Nada obligatorio**. Opcional: cuenta regresiva con `paymentExpiresAt`; con `paymentExpired: true`, "El tiempo para pagar terminó, vuelve a comprarla" en vez de "generar otro QR" | [18](18-gift-cards.md) §2.4 |
+| 3 | Las que **vencieron sin pagarse no se listan**: ni en `GET /gift-cards` (ni con `status=pending_payment`, que ahora son solo las que se pueden pagar) ni en su Excel ni en "mis gift cards". El cliente recibe **`404`** en `GET /web-page/gift-cards/:id` (si la paga tarde, vuelve a verse). El staff las encuentra con el valor nuevo del filtro **`status=payment_expired`** (o por su número) | Web: si el polling de la página de pago da `404`, mostrar "El tiempo para pagar terminó". Panel (opcional): opción "Vencidas sin pagar" en el filtro de estado | [18](18-gift-cards.md) §2.4, §3, §7 |
+| 4 | **`GET /web-page/gift-cards/config` trae también los tipos activos cuya temporada todavía no empieza**, con `saleStatus: "scheduled"` y **`saleStartDate`** (campos nuevos en cada tipo, junto a `saleStatus: "on_sale"` de los que se venden hoy). Comprar uno `scheduled` sigue dando `409 … se vende desde el …` hasta su fecha. Los terminados y apagados siguen sin venir | **Web: con `saleStatus: "scheduled"`, mostrar "Disponible desde el 26/12" y desactivar el botón de comprar.** Si no, el cliente lo ve y al comprarlo recibe el `409` | [18](18-gift-cards.md) §7, §10.2 |
+
 ## 16 de diciembre — la tarjeta se ve en el chat de WhatsApp; descargar la imagen; QR más fácil para el lector (sin commitear)
 
 | # | Cambio | Impacto en el front | Detalle |

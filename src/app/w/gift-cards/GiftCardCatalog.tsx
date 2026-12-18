@@ -5,6 +5,8 @@ import {
   describeTypeBonus,
   describeTypePrice,
   describeTypeSaleEnd,
+  describeTypeSaleStart,
+  isTypeScheduled,
   type GiftCardType,
 } from '@/services/giftCardService';
 import { GiftCardHeroSign } from '@/components/GiftCardHeroButton';
@@ -45,12 +47,16 @@ const GiftCardCatalog: React.FC<GiftCardCatalogProps> = ({
       {types.map((type) => {
         const bonus = describeTypeBonus(type);
         const saleEnd = describeTypeSaleEnd(type);
+        // Announced but not on sale yet (doc 18 §7): shown, not buyable.
+        const scheduled = isTypeScheduled(type);
+        const saleStart = describeTypeSaleStart(type);
+        const unavailable = type.soldOut || scheduled;
 
         return (
           <article
             key={type.id}
             className={`gift-card-item${
-              type.soldOut ? ' gift-card-item--sold-out' : ''
+              unavailable ? ' gift-card-item--sold-out' : ''
             }`}
           >
             {type.coverImageUrl ? (
@@ -82,18 +88,22 @@ const GiftCardCatalog: React.FC<GiftCardCatalogProps> = ({
                   </p>
                 )}
 
-                {saleEnd && (
-                  <p className="gift-card-item__sale-end">{saleEnd}</p>
+                {saleStart ? (
+                  <p className="gift-card-item__sale-end">{saleStart}</p>
+                ) : (
+                  saleEnd && (
+                    <p className="gift-card-item__sale-end">{saleEnd}</p>
+                  )
                 )}
               </div>
 
               <button
                 type="button"
                 className="gift-card-item__buy"
-                disabled={type.soldOut}
+                disabled={unavailable}
                 onClick={() => onBuy(type)}
               >
-                {type.soldOut ? 'Agotada' : 'Comprar'}
+                {type.soldOut ? 'Agotada' : scheduled ? 'Próximamente' : 'Comprar'}
               </button>
             </div>
           </article>
