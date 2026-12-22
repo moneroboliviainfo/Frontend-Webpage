@@ -11,7 +11,8 @@ import {
   type GiftCardType,
 } from '@/services/giftCardService';
 import { formatBs } from '@/shared/lib/formatCurrency';
-import { GiftCardHeroSign } from '@/components/GiftCardHeroButton';
+// Hidden for now, kept for reuse — see the banner below.
+// import { GiftCardHeroSign } from '@/components/GiftCardHeroButton';
 import './GiftCardCatalog.css';
 
 interface GiftCardCatalogProps {
@@ -38,8 +39,16 @@ const GiftCardCatalog: React.FC<GiftCardCatalogProps> = ({
 
   return (
     <section className="gift-card-catalog">
-      {/* Decoration, not a shortcut: this is the page it would link to. */}
-      <GiftCardHeroSign />
+      {/* Decorative banner, hidden for now and kept here on purpose.
+          `GiftCardHeroSign` still lives in components/GiftCardHeroButton.tsx
+          with its styles, so bringing it back is uncommenting these two lines
+          and its import above.
+
+          Decoration, not a shortcut: this is the page it would link to, which
+          is why it is a plain div with `pointer-events: none` rather than a
+          link. It was positioned absolutely at the top right from 1024px up,
+          so it never moved the heading or the cards. */}
+      {/* <GiftCardHeroSign /> */}
       <h1 className="gift-card-catalog__title">Gift cards Monero</h1>
       <p className="gift-card-catalog__subtitle">
         Válidas en cualquiera de nuestras tiendas físicas
