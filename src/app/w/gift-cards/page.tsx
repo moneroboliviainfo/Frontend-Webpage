@@ -44,10 +44,13 @@ import {
 import GiftCardCatalog from './GiftCardCatalog';
 import './GiftCardPage.css';
 import GiftCardChosenSummary from './GiftCardChosenSummary';
-import GiftCardCountdownCover, {
+import {
   GiftCardBackdrop,
   GiftCardCountdownStrip,
 } from './GiftCardCountdownCover';
+// Only the commented campaign screen below used this; its default export is
+// still there, so restoring it is adding `GiftCardCountdownCover,` back.
+// import GiftCardCountdownCover from './GiftCardCountdownCover';
 import { useNow } from '@/hooks/useNow';
 import { campaignPhaseAt } from '@/shared/config/giftCardCampaign';
 
@@ -419,24 +422,41 @@ export default function GiftCardsPurchasePage() {
 
   // ---- Campaign window ----
 
-  /**
-   * Someone who already started is not thrown out when the window shuts.
+  /*
+   * Guard for the commented campaign screen below — restore it with that.
    *
-   * The clock ticks every second, so without this a customer holding the QR
-   * at 23:59:59 had the whole page replaced by "la venta terminó" at
-   * 00:00:00, with the modal unmounted and the payment lost mid-flight. The
-   * backend takes the opposite view and says so: a gift card created inside
+   * It is what kept someone who already started from being thrown out when
+   * the window shut: the clock ticks every second, so without it a customer
+   * holding the QR at 23:59:59 had the page replaced by "la venta terminó"
+   * at 00:00:00, the modal unmounted and the payment lost mid-flight. The
+   * backend takes the opposite view and says so — a gift card created inside
    * the season "se puede seguir pagando después de que termine […]: la venta
-   * empezó a tiempo" (doc 18 §10.2). Someone merely browsing the catalog
-   * does get the closed screen — they had not started anything.
-   */
+   * empezó a tiempo" (doc 18 §10.2).
+   *
   const purchaseInProgress =
     pendingCard !== null || showQRModal || showCardModal || step === 'form';
+  */
 
-  // Outside the campaign there is nothing to buy, so the cover is the whole
-  // page: no form, no login prompt, not even the config call's verdict. The
-  // backend enforces the same window on its side (`saleStartDate`), so this
-  // only decides what gets drawn, never whether a sale is allowed.
+  /*
+   * THE CHRISTMAS CAMPAIGN SCREEN — commented out, kept for reuse.
+   *
+   * This took over the whole page outside the campaign window: the banner
+   * with the countdown before it opened, and "La venta de gift cards de
+   * Navidad terminó" once it closed. With it off, the page always shows the
+   * normal catalogue and the backend alone decides what is on sale, through
+   * `giftCardsEnabled` and each type's own `saleStartDate`/`saleEndDate`.
+   *
+   * To bring it back: uncomment this block. The dates live in
+   * shared/config/giftCardCampaign.ts and the banner in
+   * GiftCardCountdownCover.tsx — both untouched, along with `phase`,
+   * `purchaseInProgress` and the countdown strip below, which fall back to
+   * showing nothing when there is no live campaign.
+   *
+   * Note `purchaseInProgress`: it is what kept a customer holding a QR at
+   * 23:59:59 from having the page swapped out from under them at 00:00:00,
+   * which the backend explicitly allows ("se puede seguir pagando después de
+   * que termine", doc 18 §10.2). Any future campaign gate needs that guard.
+   *
   if (phase !== 'open' && !purchaseInProgress) {
     return (
       <div
@@ -449,6 +469,7 @@ export default function GiftCardsPurchasePage() {
       </div>
     );
   }
+  */
 
   // ---- Loading / blocked states ----
 
